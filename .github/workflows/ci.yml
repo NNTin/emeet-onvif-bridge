@@ -90,3 +90,37 @@ jobs:
         run: python -m pip install --quiet 'onvif-zeep-async==4.0.*'
       - name: Probe the bridge like Frigate does
         run: tests/frigate-onvif/run.sh
+
+  nix:
+    name: Nix package, NixOS module and VM test
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: cachix/install-nix-action@v32
+      - name: Enable KVM for the NixOS VM test
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: flake.lock is committed
+        id: lock
+        run: |
+          if [ ! -f flake.lock ]; then
+            nix flake lock
+            echo "missing=true" >>"$GITHUB_OUTPUT"
+            echo "::error::flake.lock is missing; commit the one from the flake-lock artifact"
+          fi
+      - uses: actions/upload-artifact@v7
+        if: steps.lock.outputs.missing == 'true'
+        with:
+          name: flake-lock
+          path: flake.lock
+      - name: Build the packages
+        run: nix build -L --no-link .#emeet-onvif-bridge .#fake-pixyd
+      - name: Evaluate the aarch64 package (the camera host)
+        run: nix eval --raw .#packages.aarch64-linux.default.drvPath
+      - name: Checks (NixOS VM test)
+        run: nix flake check -L
+      - name: Fail on a generated flake.lock
+        if: steps.lock.outputs.missing == 'true'
+        run: exit 1

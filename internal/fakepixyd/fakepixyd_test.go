@@ -1,9 +1,15 @@
 package fakepixyd
 
 import (
+	"bytes"
 	"context"
+	"io"
+	"mime"
+	"mime/multipart"
+	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/NNTin/emeet-onvif-bridge/internal/pixyd"
@@ -71,5 +77,60 @@ func TestClientAgainstFake(t *testing.T) {
 	}
 	if got := d.Moves(); len(got) != 5 {
 		t.Errorf("moves = %v", got)
+	}
+}
+
+func TestStreamAndSnapshot(t *testing.T) {
+	d := New(nil)
+	srv := httptest.NewServer(d)
+	defer srv.Close()
+
+	resp, err := http.Get(srv.URL + "/api/snapshot")
+	if err != nil {
+		t.Fatal(err)
+	}
+	img, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != 200 || !bytes.HasPrefix(img, []byte{0xFF, 0xD8}) {
+		t.Fatalf("snapshot: %d, %d bytes", resp.StatusCode, len(img))
+	}
+
+	stream, err := http.Get(srv.URL + "/api/stream")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Body.Close()
+	_, params, _ := mime.ParseMediaType(stream.Header.Get("Content-Type"))
+	part, err := multipart.NewReader(stream.Body, params["boundary"]).NextPart()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := io.ReadAll(io.LimitReader(part, 1<<20)); part.Header.Get("Content-Type") != "image/jpeg" || !bytes.HasPrefix(b, []byte{0xFF, 0xD8}) {
+		t.Fatalf("first part: %v, %d bytes", part.Header, len(b))
+	}
+	// One viewer at a time.
+	second, err := http.Get(srv.URL + "/api/stream")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second.Body.Close()
+	if second.StatusCode != 503 {
+		t.Errorf("second viewer: %d", second.StatusCode)
+	}
+	// Privacy ends the stream and refuses new ones.
+	d.SetMode("privacy")
+	if _, err := io.Copy(io.Discard, stream.Body); err != nil {
+		t.Logf("stream ended with %v", err)
+	}
+	for _, path := range []string{"/api/stream", "/api/snapshot"} {
+		r, err := http.Get(srv.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(r.Body)
+		r.Body.Close()
+		if r.StatusCode != 503 || !strings.Contains(string(body), "stream.privacy") {
+			t.Errorf("%s in privacy: %d %s", path, r.StatusCode, body)
+		}
 	}
 }

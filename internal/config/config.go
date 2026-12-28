@@ -11,6 +11,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -27,6 +28,9 @@ const (
 	DefaultUsername = "onvif"
 	DefaultRTSPPort = 8554
 	DefaultRTSPPath = "pixy"
+	// DefaultGo2RTCAPI is go2rtc's API on loopback; the default snapshot
+	// source is its frame endpoint for the RTSP stream.
+	DefaultGo2RTCAPI = "http://127.0.0.1:1984"
 
 	// Motor speed estimates (degrees or zoom percent per second) until
 	// measured on hardware.
@@ -69,6 +73,10 @@ type Config struct {
 	// RTSPPort and RTSPPath locate the go2rtc stream.
 	RTSPPort int
 	RTSPPath string
+
+	// SnapshotSource is the URL a snapshot's JPEG frame is fetched from.
+	// Empty after Parse: snapshots are off.
+	SnapshotSource string
 
 	// VideoWidth, VideoHeight and VideoFrameRate describe the stream in the
 	// media profile. They are reported, not enforced.
@@ -141,6 +149,8 @@ func Parse(name string, args []string, getenv func(string) string, output io.Wri
 	str(&c.RTSPHost, "rtsp-host", "RTSP_HOST", "", "IP address of the RTSP server (go2rtc) in stream URIs (default: the advertised host)")
 	num(&c.RTSPPort, "rtsp-port", "RTSP_PORT", DefaultRTSPPort, "port of the RTSP server (go2rtc)")
 	str(&c.RTSPPath, "rtsp-path", "RTSP_PATH", DefaultRTSPPath, "stream path on the RTSP server")
+	str(&c.SnapshotSource, "snapshot-source", "SNAPSHOT_SOURCE", "",
+		"URL of one JPEG frame for snapshots, or off (default: go2rtc's frame endpoint "+DefaultGo2RTCAPI+"/api/frame.jpeg?src=RTSP_PATH)")
 	num(&c.VideoWidth, "video-width", "VIDEO_WIDTH", 640, "stream width reported in the media profile")
 	num(&c.VideoHeight, "video-height", "VIDEO_HEIGHT", 360, "stream height reported in the media profile")
 	num(&c.VideoFrameRate, "video-frame-rate", "VIDEO_FRAME_RATE", 30, "frame rate reported in the media profile")
@@ -193,6 +203,21 @@ func Parse(name string, args []string, getenv func(string) string, output io.Wri
 	}
 	if c.VideoWidth <= 0 || c.VideoHeight <= 0 || c.VideoFrameRate <= 0 {
 		return Config{}, errors.New("-video-width, -video-height and -video-frame-rate must be positive")
+	}
+	c.RTSPPath = strings.Trim(c.RTSPPath, "/")
+	if c.RTSPPath == "" {
+		return Config{}, errors.New("-rtsp-path is empty")
+	}
+	switch c.SnapshotSource {
+	case "off":
+		c.SnapshotSource = ""
+	case "":
+		c.SnapshotSource = DefaultGo2RTCAPI + "/api/frame.jpeg?src=" + url.QueryEscape(c.RTSPPath)
+	default:
+		u, err := url.Parse(c.SnapshotSource)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return Config{}, fmt.Errorf("-snapshot-source %q: not an http(s) URL", c.SnapshotSource)
+		}
 	}
 	return c, nil
 }

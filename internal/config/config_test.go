@@ -58,6 +58,9 @@ func TestValidation(t *testing.T) {
 		{"-pan-speed", "0"},
 		{"-tilt-speed", "-5"},
 		{"-zoom-speed", "NaN"},
+		{"-snapshot-source", "127.0.0.1:1984/api/frame.jpeg"},
+		{"-snapshot-source", "file:///etc/passwd"},
+		{"-rtsp-path", "/"},
 	} {
 		if _, err := Parse("t", args, env(nil), io.Discard); err == nil {
 			t.Errorf("Parse(%v) accepted", args)
@@ -102,5 +105,23 @@ func TestPassword(t *testing.T) {
 	os.WriteFile(empty, []byte("\n"), 0o600)
 	if _, err := (Config{PasswordFile: empty}).Password(env(nil)); err == nil {
 		t.Error("empty password accepted")
+	}
+}
+
+func TestSnapshotSource(t *testing.T) {
+	for args, want := range map[string]string{
+		"":                                     "http://127.0.0.1:1984/api/frame.jpeg?src=pixy",
+		"-rtsp-path=/cam/":                     "http://127.0.0.1:1984/api/frame.jpeg?src=cam",
+		"-snapshot-source=off":                 "",
+		"-snapshot-source=http://[::1]:8090/x": "http://[::1]:8090/x",
+	} {
+		var a []string
+		if args != "" {
+			a = []string{args}
+		}
+		c, err := Parse("t", a, env(nil), io.Discard)
+		if err != nil || c.SnapshotSource != want {
+			t.Errorf("%q: snapshot source %q, %v; want %q", args, c.SnapshotSource, err, want)
+		}
 	}
 }

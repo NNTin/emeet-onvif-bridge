@@ -45,13 +45,14 @@ func newTestBridge(t *testing.T, mutate func(*Options)) *testBridge {
 		t.Fatal(err)
 	}
 	opts := Options{
-		Credentials:   wsse.Credentials{Username: testUser, Password: testPassword},
-		RTSPPort:      8554,
-		RTSPPath:      "pixy",
-		SnapshotPath:  SnapshotPath,
-		Pixyd:         client,
-		Hostname:      "testhost",
-		BridgeVersion: "test",
+		Credentials:    wsse.Credentials{Username: testUser, Password: testPassword},
+		RTSPPort:       8554,
+		RTSPPath:       "pixy",
+		SnapshotPath:   SnapshotPath,
+		SnapshotSource: pixydSrv.URL + "/api/snapshot",
+		Pixyd:          client,
+		Hostname:       "testhost",
+		BridgeVersion:  "test",
 	}
 	if mutate != nil {
 		mutate(&opts)

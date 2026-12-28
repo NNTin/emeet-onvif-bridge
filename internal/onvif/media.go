@@ -2,6 +2,7 @@ package onvif
 
 import (
 	"net"
+	"strconv"
 	"strings"
 
 	"github.com/NNTin/emeet-onvif-bridge/internal/onvif/soap"
@@ -57,13 +58,13 @@ func mediaCapability(c *call) soap.Node {
 	)
 }
 
-func mediaServiceCapabilities(_ *call) soap.Node {
+func mediaServiceCapabilities(c *call) soap.Node {
 	return soap.El("trt:Capabilities",
 		soap.El("trt:ProfileCapabilities").Attr("MaximumNumberOfProfiles", "1"),
 		soap.El("trt:StreamingCapabilities").
 			Attr("RTPMulticast", "false").Attr("RTP_TCP", "true").Attr("RTP_RTSP_TCP", "true").
 			Attr("NonAggregateControl", "false").Attr("NoRTSPStreaming", "false"),
-	).Attr("SnapshotUri", "true").Attr("Rotation", "false").Attr("VideoSourceMode", "false").Attr("OSD", "false")
+	).Attr("SnapshotUri", strconv.FormatBool(c.srv.snapshots())).Attr("Rotation", "false").Attr("VideoSourceMode", "false").Attr("OSD", "false")
 }
 
 // profile renders the single media profile under the given element name.
@@ -224,6 +225,9 @@ func (s *Server) getSnapshotURI(c *call) (soap.Node, error) {
 	}
 	if t := strings.TrimSpace(req.ProfileToken); t != ProfileToken {
 		return soap.Node{}, noProfile(t)
+	}
+	if !s.snapshots() {
+		return soap.Node{}, soap.ActionNotSupported("snapshots are not configured")
 	}
 	return soap.El("trt:GetSnapshotUriResponse", mediaURI(c.serviceURL(s.opts.SnapshotPath))), nil
 }
