@@ -29,9 +29,6 @@ type PTZOptions struct {
 	// DefaultTimeout ends a continuous move that is not stopped; it is the
 	// profile's DefaultPTZTimeout.
 	DefaultTimeout time.Duration
-	// GuardInterval is how often a running continuous move re-checks that
-	// the camera is idle and online.
-	GuardInterval time.Duration
 }
 
 // DefaultPTZOptions are estimates until measured on hardware.
@@ -42,7 +39,6 @@ var DefaultPTZOptions = PTZOptions{
 	Settle:         300 * time.Millisecond,
 	Tick:           150 * time.Millisecond,
 	DefaultTimeout: 10 * time.Second,
-	GuardInterval:  time.Second,
 }
 
 func (o PTZOptions) withDefaults() PTZOptions {
@@ -64,9 +60,6 @@ func (o PTZOptions) withDefaults() PTZOptions {
 	}
 	if o.DefaultTimeout > 0 {
 		d.DefaultTimeout = o.DefaultTimeout
-	}
-	if o.GuardInterval > 0 {
-		d.GuardInterval = o.GuardInterval
 	}
 	return d
 }
@@ -216,7 +209,6 @@ func (m *mover) run(gen int) {
 	ticker := time.NewTicker(m.opts.Tick)
 	defer ticker.Stop()
 	last := m.now()
-	lastGuard := last
 	for range ticker.C {
 		m.mu.Lock()
 		if m.gen != gen || !m.running {
@@ -255,19 +247,12 @@ func (m *mover) run(gen int) {
 			return
 		}
 		from := pixyd.Position{Pan: m.sent[axPan], Tilt: m.sent[axTilt], Zoom: m.sent[axZoom]}
-		checkGuard := now.Sub(lastGuard) >= m.opts.GuardInterval
 		m.mu.Unlock()
+		if !send[axPan] && !send[axTilt] && !send[axZoom] {
+			continue // less than a step this tick
+		}
 
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		if checkGuard {
-			lastGuard = now
-			if err := m.guard(ctx); err != nil {
-				cancel()
-				m.log.Info("onvif: continuous move stopped", "reason", err)
-				m.endRun(gen)
-				return
-			}
-		}
 		// Send under cmd, unless a stop or a discrete move came first.
 		m.cmd.Lock()
 		m.mu.Lock()
@@ -276,6 +261,14 @@ func (m *mover) run(gen int) {
 		if stale {
 			m.cmd.Unlock()
 			cancel()
+			return
+		}
+		// Re-check privacy, tracking and offline before every step.
+		if err := m.guard(ctx); err != nil {
+			m.cmd.Unlock()
+			cancel()
+			m.log.Info("onvif: continuous move stopped", "reason", err)
+			m.endRun(gen)
 			return
 		}
 		to := from

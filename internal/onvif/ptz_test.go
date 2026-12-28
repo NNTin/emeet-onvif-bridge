@@ -12,7 +12,7 @@ import (
 // fastPTZ makes continuous moves quick enough for tests.
 var fastPTZ = PTZOptions{
 	PanSpeed: 600, TiltSpeed: 600, ZoomSpeed: 200,
-	Settle: time.Millisecond, Tick: 5 * time.Millisecond, GuardInterval: 10 * time.Millisecond,
+	Settle: time.Millisecond, Tick: 5 * time.Millisecond,
 }
 
 func newPTZBridge(t *testing.T) *testBridge {
@@ -273,15 +273,34 @@ func TestPTZRefusedUnlessIdle(t *testing.T) {
 }
 
 func TestContinuousMoveStopsOnPrivacy(t *testing.T) {
+	for _, mode := range []string{"privacy", "tracking"} {
+		t.Run(mode, func(t *testing.T) {
+			b := newPTZBridge(t)
+			b.call(PTZPath, `<tptz:ContinuousMove>`+profile+`<tptz:Velocity><tt:PanTilt x="0.1" y="0"/></tptz:Velocity></tptz:ContinuousMove>`).ok(t)
+			waitFor(t, "pan moves", func() bool { return len(b.pixyd.Moves()) > 0 })
+			// The camera switches mode during a step: no step may follow.
+			b.pixyd.OnMove(func() { b.pixyd.SetModeLocked(mode) })
+			waitFor(t, "the switch", func() bool { return b.pixyd.Mode() == mode })
+			n := len(b.pixyd.Moves())
+			time.Sleep(50 * time.Millisecond) // 10 ticks
+			if m := b.pixyd.Moves(); len(m) != n {
+				t.Errorf("steps after the switch to %s: %v", mode, m[n:])
+			}
+			contains(t, b.call(PTZPath, `<tptz:GetStatus>`+profile+`</tptz:GetStatus>`).ok(t), "<tt:PanTilt>IDLE</tt:PanTilt>")
+		})
+	}
+}
+
+func TestAbsoluteZoomSendsOnlyZoom(t *testing.T) {
 	b := newPTZBridge(t)
-	b.call(PTZPath, `<tptz:ContinuousMove>`+profile+`<tptz:Velocity><tt:PanTilt x="0.1" y="0"/></tptz:Velocity></tptz:ContinuousMove>`).ok(t)
-	waitFor(t, "pan moves", func() bool { return len(b.pixyd.Moves()) > 0 })
-	b.pixyd.SetMode("privacy")
-	time.Sleep(40 * time.Millisecond) // > GuardInterval + Tick
-	n := len(b.pixyd.Moves())
-	time.Sleep(50 * time.Millisecond)
-	if len(b.pixyd.Moves()) != n {
-		t.Error("the move continued in privacy mode")
+	// Tilt outside the safe range (moved outside the bridge): an absolute
+	// zoom must not clamp and re-send it, and a pan-only relative move
+	// must not touch tilt.
+	b.pixyd.SetPosition(10, -88, 100)
+	b.call(PTZPath, `<tptz:AbsoluteMove>`+profile+`<tptz:Position><tt:Zoom x="0.5"/></tptz:Position></tptz:AbsoluteMove>`).ok(t)
+	b.call(PTZPath, `<tptz:RelativeMove>`+profile+`<tptz:Translation><tt:PanTilt x="0.1" y="0"/></tptz:Translation></tptz:RelativeMove>`).ok(t)
+	if got := strings.Join(b.pixyd.Moves(), ","); got != "zoom 125,pan 25" {
+		t.Errorf("moves %s", got)
 	}
 }
 

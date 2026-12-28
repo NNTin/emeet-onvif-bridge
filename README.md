@@ -28,8 +28,9 @@ an SSH local forward to the daemon.
   `internal/pixyd`.
 - PTZ is refused while emeet-pixyd reports privacy or tracking mode, or the
   camera offline. The PTZ service (`internal/onvif/ptz.go`) reads the daemon
-  status before every move, and once a second during a continuous move,
-  which then stops. Reading the status and `Stop` always work.
+  status before every move and before every step of a continuous move,
+  which then stops. Reading the status and `Stop` always work. Discrete
+  moves send only the axes they name.
 - The PTZ tilt range ends at -84° too: the absolute Y range starts at
   -0.9333, and relative and continuous moves stop there. `GotoPreset`
   refuses a preset (saved outside the bridge) with a lower tilt.

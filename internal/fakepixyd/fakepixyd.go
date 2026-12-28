@@ -22,6 +22,7 @@ type Daemon struct {
 	presets map[string]position
 	spec    []byte
 	moves   []string
+	onMove  func()
 }
 
 type position struct {
@@ -41,6 +42,25 @@ func (d *Daemon) SetMode(mode string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.mode = mode
+}
+
+// SetModeLocked sets the mode from an OnMove hook, which runs with the
+// daemon's lock held.
+func (d *Daemon) SetModeLocked(mode string) { d.mode = mode }
+
+// Mode returns the camera mode.
+func (d *Daemon) Mode() string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.mode
+}
+
+// OnMove sets a hook run after each move command, with the daemon's lock
+// held (tests use it to change the state in the middle of a move).
+func (d *Daemon) OnMove(hook func()) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.onMove = hook
 }
 
 // SetOnline sets whether the camera is connected.
@@ -188,6 +208,9 @@ func (d *Daemon) mux() *http.ServeMux {
 			}
 			axis.set(&d.pos, v)
 			d.moves = append(d.moves, fmt.Sprintf("%s %d", axis.name, v))
+			if d.onMove != nil {
+				d.onMove()
+			}
 			d.action(w, axis.name+" moved", true)
 		})
 	}

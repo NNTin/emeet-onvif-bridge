@@ -420,32 +420,30 @@ func (p *ptzService) stopMove(c *call) (soap.Node, error) {
 	return soap.El("tptz:StopResponse"), nil
 }
 
-// moveTo sends the axes of target that differ from the current position.
-func (p *ptzService) moveTo(ctx context.Context, from, target pixyd.Position) error {
+// moveTo runs a discrete move. plan computes the target from the current
+// position, read once continuous moves are halted, and names the axes the
+// request moves. Only those axes are sent, and only when they change: an
+// axis the request does not name is never re-sent, not even clamped.
+func (p *ptzService) moveTo(ctx context.Context, plan func(from pixyd.Position) (pixyd.Position, [3]bool)) error {
 	defer p.mover.beginDiscrete()()
-	// A continuous-move step may have moved the camera since from was read.
-	if now, err := p.cam.Position(ctx); err == nil {
-		from = now
+	from, err := p.cam.Position(ctx)
+	if err != nil {
+		return cameraError(err)
 	}
-	target = safePosition(target)
-	steps := []struct {
-		changed bool
-		set     func(context.Context, int) (pixyd.MoveResult, error)
-		v       int
-	}{
-		{target.Pan != from.Pan, p.cam.SetPan, target.Pan},
-		{target.Tilt != from.Tilt, p.cam.SetTilt, target.Tilt},
-		{target.Zoom != from.Zoom, p.cam.SetZoom, target.Zoom},
-	}
-	for _, s := range steps {
-		if !s.changed {
+	target, axes := plan(from)
+	sets := [3]func(context.Context, int) (pixyd.MoveResult, error){p.cam.SetPan, p.cam.SetTilt, p.cam.SetZoom}
+	have := [3]int{from.Pan, from.Tilt, from.Zoom}
+	want := [3]int{target.Pan, target.Tilt, target.Zoom}
+	for a := range sets {
+		if !axes[a] || want[a] == have[a] {
+			want[a] = have[a]
 			continue
 		}
-		if _, err := s.set(ctx, s.v); err != nil {
+		if _, err := sets[a](ctx, want[a]); err != nil {
 			return cameraError(err)
 		}
 	}
-	p.mover.noteMove(from, target)
+	p.mover.noteMove(from, pixyd.Position{Pan: want[axPan], Tilt: want[axTilt], Zoom: want[axZoom]})
 	return nil
 }
 
@@ -490,18 +488,17 @@ func (p *ptzService) absoluteMove(c *call) (soap.Node, error) {
 	if err := p.guard(ctx); err != nil {
 		return soap.Node{}, err
 	}
-	from, err := p.cam.Position(ctx)
-	if err != nil {
-		return soap.Node{}, cameraError(err)
+	plan := func(from pixyd.Position) (pixyd.Position, [3]bool) {
+		target := from
+		if x != nil {
+			target.Pan, target.Tilt = panFromGeneric(*x), tiltFromGeneric(*y)
+		}
+		if z != nil {
+			target.Zoom = zoomFromGeneric(*z)
+		}
+		return target, [3]bool{x != nil, x != nil, z != nil}
 	}
-	target := from
-	if x != nil {
-		target.Pan, target.Tilt = panFromGeneric(*x), tiltFromGeneric(*y)
-	}
-	if z != nil {
-		target.Zoom = zoomFromGeneric(*z)
-	}
-	if err := p.moveTo(ctx, from, target); err != nil {
+	if err := p.moveTo(ctx, plan); err != nil {
 		return soap.Node{}, err
 	}
 	return soap.El("tptz:AbsoluteMoveResponse"), nil
@@ -545,11 +542,10 @@ func (p *ptzService) relativeMove(c *call) (soap.Node, error) {
 	if err := p.guard(ctx); err != nil {
 		return soap.Node{}, err
 	}
-	from, err := p.cam.Position(ctx)
-	if err != nil {
-		return soap.Node{}, cameraError(err)
+	plan := func(from pixyd.Position) (pixyd.Position, [3]bool) {
+		return relativeTarget(from, dx, dy, dz), [3]bool{dx != 0, dy != 0, dz != 0}
 	}
-	if err := p.moveTo(ctx, from, relativeTarget(from, dx, dy, dz)); err != nil {
+	if err := p.moveTo(ctx, plan); err != nil {
 		return soap.Node{}, err
 	}
 	return soap.El("tptz:RelativeMoveResponse"), nil
