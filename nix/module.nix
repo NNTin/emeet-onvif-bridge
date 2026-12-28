@@ -364,8 +364,8 @@ in
       };
       frameRate = mkOption {
         type = types.ints.positive;
-        default = 30;
-        description = "Frame rate reported in the media profile.";
+        default = 20;
+        description = "Frame rate reported in the media profile (emeet-pixyd delivers about 20 new pictures/s).";
       };
     };
 

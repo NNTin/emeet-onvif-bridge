@@ -192,7 +192,7 @@ func Parse(name string, args []string, getenv func(string) string, output io.Wri
 		"URL of one JPEG frame for snapshots, or off (default: go2rtc's frame endpoint "+DefaultGo2RTCAPI+"/api/frame.jpeg?src=RTSP_PATH)")
 	num(&c.VideoWidth, "video-width", "VIDEO_WIDTH", 640, "stream width reported in the media profile")
 	num(&c.VideoHeight, "video-height", "VIDEO_HEIGHT", 360, "stream height reported in the media profile")
-	num(&c.VideoFrameRate, "video-frame-rate", "VIDEO_FRAME_RATE", 30, "frame rate reported in the media profile")
+	num(&c.VideoFrameRate, "video-frame-rate", "VIDEO_FRAME_RATE", 20, "frame rate reported in the media profile (emeet-pixyd delivers about 20 new pictures/s)")
 	float(&c.PanSpeed, "pan-speed", "PAN_SPEED", DefaultPanSpeed, "pan motor speed in degrees per second")
 	float(&c.TiltSpeed, "tilt-speed", "TILT_SPEED", DefaultTiltSpeed, "tilt motor speed in degrees per second")
 	float(&c.ZoomSpeed, "zoom-speed", "ZOOM_SPEED", DefaultZoomSpeed, "zoom speed in percent per second")

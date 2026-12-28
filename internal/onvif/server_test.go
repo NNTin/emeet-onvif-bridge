@@ -311,7 +311,12 @@ func TestProfiles(t *testing.T) {
 		"<tt:Encoding>JPEG</tt:Encoding>",
 		"<tt:Width>640</tt:Width>", "<tt:Height>360</tt:Height>",
 		"<tt:SourceToken>video_source_1</tt:SourceToken>",
+		// emeet-pixyd delivers about 20 new pictures/s (docs/hardware.md).
+		"<tt:FrameRateLimit>20</tt:FrameRateLimit>",
 	)
+	// The video source and the encoder configuration report the same rate.
+	contains(t, b.call(MediaPath, `<trt:GetVideoSources/>`).ok(t), "<tt:Framerate>20</tt:Framerate>")
+	contains(t, b.call(MediaPath, `<trt:GetVideoEncoderConfigurations/>`).ok(t), "<tt:FrameRateLimit>20</tt:FrameRateLimit>")
 	contains(t, b.call(MediaPath, `<trt:GetProfile><trt:ProfileToken>profile_1</trt:ProfileToken></trt:GetProfile>`).ok(t),
 		`<trt:Profile token="profile_1"`)
 	b.call(MediaPath, `<trt:GetProfile><trt:ProfileToken>nope</trt:ProfileToken></trt:GetProfile>`).fault(t, 400, "ter:NoProfile")
