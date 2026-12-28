@@ -137,8 +137,18 @@ func serve(ctx context.Context, cfg config.Config, getenv func(string) string, c
 		f := privacy.New(fc, client, privacy.Options{
 			Interval: cfg.FrigatePoll, Grace: cfg.FrigateGrace, OnDelay: cfg.FrigateOnDelay, Log: log,
 		})
-		log.Info("privacy follows Frigate's camera switch", "frigate", cfg.FrigateURL, "camera", cfg.FrigateCamera,
-			"auth", cfg.FrigateAuthMode, "user", cfg.FrigateUser)
+		// Who the bridge is to Frigate; no secrets.
+		who := []any{"auth", cfg.FrigateAuthMode}
+		switch cfg.FrigateAuthMode {
+		case frigate.AuthClientAssertion:
+			who = append(who, "client_id", cfg.FrigateClientID)
+		case frigate.AuthClientCredentials:
+			who = append(who, "client_id", cfg.FrigateClientID, "user", cfg.FrigateUser)
+		case frigate.AuthFrigateLogin, frigate.AuthBasic:
+			who = append(who, "user", cfg.FrigateUser)
+		}
+		log.Info("privacy follows Frigate's camera switch",
+			append([]any{"frigate", cfg.FrigateURL, "camera", cfg.FrigateCamera}, who...)...)
 		go f.Run(ctx)
 	}
 

@@ -25,6 +25,7 @@ type fakeAuth struct {
 	lifetime  int // expires_in in seconds
 	failToken atomic.Bool
 	basicOK   bool
+	refuseAll bool // Frigate refuses every token (guarded by mu)
 
 	mu      sync.Mutex
 	issued  int
@@ -61,7 +62,7 @@ func (f *fakeAuth) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/api/config":
 		h := r.Header.Get("Authorization")
 		f.headers = append(f.headers, h)
-		ok := strings.HasPrefix(h, "Bearer ") && f.valid[strings.TrimPrefix(h, "Bearer ")]
+		ok := !f.refuseAll && strings.HasPrefix(h, "Bearer ") && f.valid[strings.TrimPrefix(h, "Bearer ")]
 		if f.basicOK {
 			want := "Basic " + base64.StdEncoding.EncodeToString([]byte(f.user+":"+f.password))
 			ok = ok || h == want
@@ -220,6 +221,48 @@ func TestRefusedTokenIsRefetchedOnce(t *testing.T) {
 	}
 	if issued, _ := f.count(); issued != 2 {
 		t.Errorf("%d tokens, want 2", issued)
+	}
+}
+
+// When Frigate refuses fresh tokens too (the provider issues them, but the
+// client may not use Frigate), renewals back off instead of fetching a
+// token every poll, until Frigate accepts one again.
+func TestRefusedFreshTokenBacksOff(t *testing.T) {
+	f, c, clk := newAuthRig(t, 300)
+	enabled(t, c)
+	f.mu.Lock()
+	f.refuseAll = true
+	f.mu.Unlock()
+	if err := enabled(t, c); !errors.Is(err, ErrAuth) {
+		t.Fatalf("err = %v, want ErrAuth", err)
+	}
+	if issued, _ := f.count(); issued != 2 {
+		t.Fatalf("%d tokens, want 2 (one refetch)", issued)
+	}
+	// Polls every 3 s for a minute: fetches spaced out by the doubling
+	// backoff, not one per poll.
+	for range 20 {
+		clk.add(3 * time.Second)
+		if err := enabled(t, c); !errors.Is(err, ErrAuth) {
+			t.Fatalf("err = %v, want ErrAuth", err)
+		}
+	}
+	issued, _ := f.count()
+	if issued > 8 {
+		t.Errorf("%d tokens in a minute of refusals, want a backoff", issued)
+	}
+	// Frigate accepts tokens again: back to normal after the backoff.
+	f.mu.Lock()
+	f.refuseAll = false
+	f.mu.Unlock()
+	clk.add(maxBackoff)
+	if err := enabled(t, c); err != nil {
+		t.Fatal(err)
+	}
+	// And a later revocation is refetched at once again.
+	f.revoke()
+	if err := enabled(t, c); err != nil {
+		t.Fatalf("not refetched at once after recovery: %v", err)
 	}
 }
 

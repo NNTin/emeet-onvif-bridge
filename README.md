@@ -266,7 +266,8 @@ bridge a viewer account of its own. `-frigate-auth` selects how:
   `Authorization: Bearer`. A failed renewal keeps the current token until it
   expires and retries with backoff (1 s doubling to 1 min). When Frigate's
   proxy refuses the token (401, or its 302 to the login page), the bridge
-  fetches a new one once.
+  fetches a new one once; if Frigate refuses new tokens too, further
+  fetches back off the same way until it accepts one.
 - `client-credentials`: the same, but authenticating as an authentik
   service account (`username` = `-frigate-user`, `password` = its app
   password from `-frigate-password-file`) instead of with a key.

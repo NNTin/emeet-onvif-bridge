@@ -217,6 +217,9 @@ func (c *Client) CameraEnabled(ctx context.Context) (bool, error) {
 	if errors.Is(err, errRefused) && c.auth.renew(ctx) {
 		on, err = c.readEnabled(ctx)
 	}
+	if a, ok := c.auth.(interface{ accepted() }); ok && (err == nil || errors.Is(err, ErrNoCamera)) {
+		a.accepted()
+	}
 	return on, err
 }
 

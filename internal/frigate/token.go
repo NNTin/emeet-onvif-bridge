@@ -52,6 +52,13 @@ type tokenSource struct {
 	nextTry   time.Time // no fetch before this after a failure
 	backoff   time.Duration
 	lastErr   error
+	// unproven is set when renew fetched a token and cleared once Frigate
+	// accepts one: a refusal of an unproven token means fresh tokens are
+	// refused too (the provider does not grant Frigate to the client), so
+	// further renewals back off (refusedBackoff, reset only by an
+	// accepted token) instead of fetching a token every poll.
+	unproven       bool
+	refusedBackoff time.Duration
 }
 
 func newTokenSource(tokenURL, clientID string, g grant, hc *http.Client, now func() time.Time) *tokenSource {
@@ -72,10 +79,32 @@ func (s *tokenSource) apply(ctx context.Context, req *http.Request) error {
 func (s *tokenSource) renew(ctx context.Context) bool {
 	s.mu.Lock()
 	s.token, s.expires, s.refreshAt = "", time.Time{}, time.Time{}
-	s.nextTry = time.Time{} // a refused token is worth one fetch at once
+	if s.unproven {
+		// A token fetched for this was refused as well: back off.
+		if s.refusedBackoff == 0 {
+			s.refusedBackoff = minBackoff
+		} else {
+			s.refusedBackoff = min(2*s.refusedBackoff, maxBackoff)
+		}
+		s.nextTry = s.now().Add(s.refusedBackoff)
+		s.lastErr = fmt.Errorf("%w: frigate refuses new tokens too", ErrAuth)
+		s.mu.Unlock()
+		return false
+	}
+	// A token that worked before and is refused now (revoked, the
+	// provider restarted) is worth one fetch at once.
+	s.nextTry = time.Time{}
+	s.unproven = true
 	s.mu.Unlock()
 	_, err := s.get(ctx)
 	return err == nil
+}
+
+// accepted is called when Frigate accepted the credentials.
+func (s *tokenSource) accepted() {
+	s.mu.Lock()
+	s.unproven, s.refusedBackoff = false, 0
+	s.mu.Unlock()
 }
 
 // get returns a valid token, fetching a new one when it is due.
