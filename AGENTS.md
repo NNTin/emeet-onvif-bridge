@@ -27,7 +27,8 @@ Design and plan: issue #5; one step issue per pull request (#6 to #10).
 ## Safety rules for the camera
 
 - Refuse PTZ while pixyd reports `camera: privacy` or `tracking`.
-- Never move tilt to -85° or below (the firmware's tilt-down privacy trap).
+- Never move tilt to -85° or below (the firmware's tilt-down privacy trap);
+  `pixyd.Client.SetTilt` refuses anything below `pixyd.TiltSafeMin` (-84).
 - Never use `preset push` / `preset pull` (hardware slots).
 - On real hardware, follow `.claude/skills/emeet-pixy-camera` (note the
   starting state, restore privacy mode after any test that streams).

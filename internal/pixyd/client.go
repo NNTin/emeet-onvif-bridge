@@ -24,10 +24,18 @@ import (
 const (
 	PanMin  = -150 // degrees
 	PanMax  = 150  // degrees
-	TiltMin = -90  // degrees, positive tilts up
+	TiltMin = -90  // degrees, positive tilts up; the device range
 	TiltMax = 90   // degrees
-	ZoomMin = 100  // percent, the wide end
-	ZoomMax = 150  // percent
+
+	// TiltSafeMin is the lowest tilt the bridge ever sends. At -85 degrees
+	// and below the firmware's tilt-down privacy trap covers the lens and can
+	// drop the next mode write, so SetTilt refuses those positions although
+	// the device accepts them. TiltMin stays the range positions are decoded
+	// in.
+	TiltSafeMin = -84 // degrees
+
+	ZoomMin = 100 // percent, the wide end
+	ZoomMax = 150 // percent
 
 	// MaxPresetNameLen is the longest preset name emeet-pixyd accepts.
 	MaxPresetNameLen = 32
@@ -213,9 +221,10 @@ func (c *Client) SetPan(ctx context.Context, pan int) (MoveResult, error) {
 }
 
 // SetTilt moves to an absolute tilt position in degrees (positive is up).
+// Positions below TiltSafeMin are refused before anything is sent.
 func (c *Client) SetTilt(ctx context.Context, tilt int) (MoveResult, error) {
-	if tilt < TiltMin || tilt > TiltMax {
-		return MoveResult{}, fmt.Errorf("%w: tilt %d outside %d..%d", ErrInvalidArgument, tilt, TiltMin, TiltMax)
+	if tilt < TiltSafeMin || tilt > TiltMax {
+		return MoveResult{}, fmt.Errorf("%w: tilt %d outside the safe range %d..%d", ErrInvalidArgument, tilt, TiltSafeMin, TiltMax)
 	}
 	r, err := c.api.SetTiltWithResponse(ctx, pixydapi.SetTiltJSONRequestBody{Tilt: int64(tilt)})
 	if err != nil {

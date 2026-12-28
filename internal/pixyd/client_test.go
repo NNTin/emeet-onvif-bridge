@@ -117,6 +117,8 @@ func TestOutOfRangeNeverReachesDaemon(t *testing.T) {
 		"pan -151":  func() error { _, err := c.SetPan(ctx, -151); return err },
 		"pan 151":   func() error { _, err := c.SetPan(ctx, 151); return err },
 		"tilt -91":  func() error { _, err := c.SetTilt(ctx, -91); return err },
+		"tilt -90":  func() error { _, err := c.SetTilt(ctx, -90); return err },
+		"tilt -85":  func() error { _, err := c.SetTilt(ctx, -85); return err },
 		"tilt 91":   func() error { _, err := c.SetTilt(ctx, 91); return err },
 		"zoom 99":   func() error { _, err := c.SetZoom(ctx, 99); return err },
 		"zoom 151":  func() error { _, err := c.SetZoom(ctx, 151); return err },
@@ -132,6 +134,18 @@ func TestOutOfRangeNeverReachesDaemon(t *testing.T) {
 	}
 	if len(f.requests) != 0 {
 		t.Errorf("requests = %v", f.requests)
+	}
+}
+
+func TestTiltSafeMinIsSent(t *testing.T) {
+	f, c := newFake(t, func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, 200, "application/json", `{"message":"tilt: -84","ptz":{"pan":0,"tilt":-84,"zoom":100},"status":`+statusJSON+`}`)
+	})
+	if _, err := c.SetTilt(context.Background(), TiltSafeMin); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.bodies) != 1 || f.bodies[0] != `{"tilt":-84}` {
+		t.Errorf("bodies = %q", f.bodies)
 	}
 }
 
