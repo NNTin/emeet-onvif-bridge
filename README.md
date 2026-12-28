@@ -107,6 +107,11 @@ to (Frigate's pod has no DNS), unless `-advertise-host` sets one.
 | `-pan-speed`, `-tilt-speed` | `EMEET_ONVIF_BRIDGE_PAN_SPEED`, `..._TILT_SPEED` | `50`, `50` degrees per second (measured, see [docs/hardware.md](docs/hardware.md)) |
 | `-zoom-speed` | `EMEET_ONVIF_BRIDGE_ZOOM_SPEED` | `100` zoom percent per second (measured) |
 | `-snapshot-source` | `EMEET_ONVIF_BRIDGE_SNAPSHOT_SOURCE` | `http://127.0.0.1:1984/api/frame.jpeg?src=RTSP_PATH` (go2rtc); `off` disables snapshots |
+| `-frigate-url` | `EMEET_ONVIF_BRIDGE_FRIGATE_URL` | empty: off; Frigate's base URL makes its camera switch the privacy switch (below) |
+| `-frigate-camera` | `EMEET_ONVIF_BRIDGE_FRIGATE_CAMERA` | `pixy` |
+| `-frigate-user`, `-frigate-password-file` | `EMEET_ONVIF_BRIDGE_FRIGATE_USER`, `..._FRIGATE_PASSWORD_FILE` | Frigate login (any role) |
+| `-frigate-token-file` | `EMEET_ONVIF_BRIDGE_FRIGATE_TOKEN_FILE` | bearer token instead of a login, re-read before every request |
+| `-frigate-poll`, `-frigate-grace`, `-frigate-on-delay` | `EMEET_ONVIF_BRIDGE_FRIGATE_POLL`, `..._GRACE`, `..._ON_DELAY` | `3s`, `30s`, `5s` |
 | `-log-level` | `EMEET_ONVIF_BRIDGE_LOG_LEVEL` | `info` |
 
 The password is only read from a file, never from a flag or an environment
@@ -205,6 +210,49 @@ Tested with Frigate 0.18.4.
 
 In privacy mode pixyd refuses the stream, so Frigate shows the camera as
 offline until privacy is turned off; PTZ is refused as well.
+
+### The camera switch in Frigate is the privacy switch
+
+With `-frigate-url` set (NixOS: `frigate.url`), turning the camera off in
+Frigate's UI puts emeet-pixyd into privacy mode (`POST /api/privacy`: lens
+covered, no stream), and turning it on leaves privacy (`POST /api/idle`:
+lens open, head still). The bridge stays out of the video path; it reads
+Frigate's switch (`cameras.<camera>.enabled` in `GET /api/config`, which
+holds the live value of the UI toggle) every 3 s and writes pixyd's mode.
+
+Privacy is the safe state:
+
+- Off is enforced on every poll, at once: switched off, Frigate without a
+  camera of that name, Frigate unreadable for longer than `-frigate-grace`
+  (30 s), or not read yet since the bridge started. A lens opened by
+  something else while the camera is off is covered again.
+- On opens the lens only after the switch has read on for
+  `-frigate-on-delay` (5 s), so flapping never opens it, and only when there
+  is a reason: the switch turned on, the bridge started, or pixyd came back
+  after being unreachable (a restart can reset its mode). Privacy set in
+  pixyd itself (its web UI or automatic mode) while the camera is on in
+  Frigate is respected until the camera is switched off and on in Frigate.
+  Tracking is left alone.
+- A bridge restart while the camera is on and open sends nothing, so there
+  is no privacy blip. A failed write (pixyd unreachable, the camera
+  unplugged) is retried on the next poll.
+- Other RTSP clients play no part: only Frigate's switch counts.
+
+Frigate's `/api/config` needs an authenticated user (any role). Give the
+bridge a Frigate viewer account of its own and use `-frigate-user` with
+`-frigate-password-file` (Frigate's own login, port 8971), or
+`-frigate-token-file` with a bearer token that another process keeps fresh
+(an authenticating proxy in front of Frigate). The bridge needs a route to
+that address from the camera host.
+
+Why Frigate's API and not go2rtc: watching go2rtc's RTSP consumers was the
+alternative, since Frigate stops pulling the stream when the camera is off.
+But go2rtc cannot tell Frigate from any other RTSP client (or the bridge's
+own snapshots), so another viewer would open the lens while the camera is
+off in Frigate. And in privacy pixyd refuses the stream, so Frigate's
+retries (every 10 s) show up in go2rtc only for a moment. Frigate's switch is
+the one fact that means "Frigate wants the camera". This Frigate has MQTT
+off, so its retained `enabled/state` topic is not available.
 
 ## Development
 

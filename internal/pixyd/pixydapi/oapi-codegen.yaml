@@ -20,3 +20,5 @@ output-options:
     - loadPreset
     - deletePreset
     - getStream
+    - enablePrivacy
+    - stopTracking

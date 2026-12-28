@@ -146,6 +146,25 @@ let
     "-rtsp-host"
     cfg.rtsp.host
   ]
+  ++ optionals (cfg.frigate.url != null) (
+    [
+      "-frigate-url"
+      cfg.frigate.url
+      "-frigate-camera"
+      cfg.frigate.camera
+    ]
+    # %d is systemd's credentials directory (LoadCredential below).
+    ++ optionals (cfg.frigate.tokenFile != null) [
+      "-frigate-token-file"
+      "%d/frigate-token"
+    ]
+    ++ optionals (cfg.frigate.user != null) [
+      "-frigate-user"
+      cfg.frigate.user
+      "-frigate-password-file"
+      "%d/frigate-password"
+    ]
+  )
   ++ lib.concatLists (
     lib.mapAttrsToList (
       name: v:
@@ -344,6 +363,42 @@ in
       description = "Extra arguments for `emeet-onvif-bridge run`.";
     };
 
+    frigate = {
+      url = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        example = "https://frigate.example:8971";
+        description = ''
+          Frigate's base URL. When set, the camera's on/off switch in Frigate
+          is the privacy switch: off puts emeet-pixyd into privacy mode, on
+          leaves it (see the README). Null: pixyd's privacy is left alone.
+        '';
+      };
+      camera = mkOption {
+        type = types.str;
+        default = "pixy";
+        description = "Name of the camera in Frigate.";
+      };
+      tokenFile = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        description = ''
+          File with a bearer token for Frigate's API (passed with
+          LoadCredential, re-read before every request). Excludes `user`.
+        '';
+      };
+      user = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        description = "Frigate user (any role; use a dedicated viewer) to log in as with `passwordFile`.";
+      };
+      passwordFile = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        description = "File with the Frigate user's password, outside the Nix store (passed with LoadCredential).";
+      };
+    };
+
     openFirewall = mkOption {
       type = types.bool;
       default = false;
@@ -358,6 +413,21 @@ in
         message = "services.emeet-onvif-bridge.passwordFile must be an absolute path outside the Nix store.";
       }
       {
+        assertion = cfg.frigate.tokenFile == null || cfg.frigate.user == null;
+        message = "services.emeet-onvif-bridge.frigate: set tokenFile or user, not both.";
+      }
+      {
+        assertion = (cfg.frigate.user == null) == (cfg.frigate.passwordFile == null);
+        message = "services.emeet-onvif-bridge.frigate.user and passwordFile go together.";
+      }
+      {
+        assertion = lib.all (p: p == null || (lib.hasPrefix "/" p && !lib.hasPrefix builtins.storeDir p)) [
+          cfg.frigate.tokenFile
+          cfg.frigate.passwordFile
+        ];
+        message = "services.emeet-onvif-bridge.frigate secrets must be absolute paths outside the Nix store.";
+      }
+      {
         assertion = !(cfg.go2rtc.settings ? rtsp && cfg.go2rtc.settings.rtsp ? password);
         message = "services.emeet-onvif-bridge.go2rtc.settings must not set the RTSP password; it comes from passwordFile.";
       }
@@ -370,6 +440,10 @@ in
       wants = optional cfg.go2rtc.enable "emeet-onvif-bridge-go2rtc.service";
       serviceConfig = hardening // bindCaps cfg.port // {
         ExecStart = lib.escapeShellArgs ([ (lib.getExe cfg.package) ] ++ bridgeArgs);
+        LoadCredential =
+          hardening.LoadCredential
+          ++ optional (cfg.frigate.tokenFile != null) "frigate-token:${cfg.frigate.tokenFile}"
+          ++ optional (cfg.frigate.passwordFile != null) "frigate-password:${cfg.frigate.passwordFile}";
       };
     };
 

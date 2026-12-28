@@ -25,6 +25,7 @@ type Daemon struct {
 	presets map[string]position
 	spec    []byte
 	moves   []string
+	modes   []string // mode commands received: "privacy", "idle"
 	onMove  func()
 
 	streaming   bool // one stream client at a time
@@ -61,7 +62,7 @@ func (d *Daemon) reset() {
 	d.otherReader = false
 	d.pos = position{Zoom: 100}
 	d.presets = map[string]position{}
-	d.moves, d.onMove = nil, nil
+	d.moves, d.modes, d.onMove = nil, nil, nil
 }
 
 // providerStates sets up the provider states named in the consumer pact
@@ -161,6 +162,13 @@ func (d *Daemon) SetPosition(pan, tilt, zoom int) {
 	d.pos = position{Pan: pan, Tilt: tilt, Zoom: zoom}
 }
 
+// ModeCommands returns the privacy and idle commands received, in order.
+func (d *Daemon) ModeCommands() []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return append([]string(nil), d.modes...)
+}
+
 // Moves returns the move commands received, e.g. "pan 20".
 func (d *Daemon) Moves() []string {
 	d.mu.Lock()
@@ -238,7 +246,7 @@ func (d *Daemon) mux() *http.ServeMux {
 	m.HandleFunc("GET /fake/state", func(w http.ResponseWriter, _ *http.Request) {
 		d.mu.Lock()
 		defer d.mu.Unlock()
-		writeJSON(w, 200, map[string]any{"mode": d.mode, "online": d.online, "gesture": d.gesture, "ptz": d.pos, "moves": append([]string{}, d.moves...)})
+		writeJSON(w, 200, map[string]any{"mode": d.mode, "online": d.online, "gesture": d.gesture, "ptz": d.pos, "moves": append([]string{}, d.moves...), "modes": append([]string{}, d.modes...)})
 	})
 	m.HandleFunc("GET /api/status", func(w http.ResponseWriter, _ *http.Request) {
 		d.mu.Lock()
@@ -295,6 +303,20 @@ func (d *Daemon) mux() *http.ServeMux {
 				d.onMove()
 			}
 			d.action(w, axis.name+" moved", true)
+		})
+	}
+	for _, cmd := range []struct{ path, mode string }{{"privacy", "privacy"}, {"idle", "idle"}} {
+		m.HandleFunc("POST /api/"+cmd.path, func(w http.ResponseWriter, _ *http.Request) {
+			d.mu.Lock()
+			defer d.mu.Unlock()
+			if !d.online {
+				// Like emeet-pixyd: the write fails and the intent stays.
+				problem(w, 503, "device.not_found", cmd.path+": device not found")
+				return
+			}
+			d.mode = cmd.mode
+			d.modes = append(d.modes, cmd.mode)
+			d.action(w, "camera: "+cmd.mode, false)
 		})
 	}
 	m.HandleFunc("POST /api/center", func(w http.ResponseWriter, _ *http.Request) {
