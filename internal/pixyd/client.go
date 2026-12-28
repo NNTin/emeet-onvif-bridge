@@ -9,8 +9,8 @@
 // ranges, TiltSafeMin (the firmware's tilt-down privacy trap) and preset-name
 // rules. It does not know whether a move is allowed right now. Refusing PTZ
 // while the daemon reports privacy or tracking mode is the job of the ONVIF
-// PTZ service (internal/onvif/ptz, step 3, issue #8), which reads Status
-// before every move.
+// PTZ service (internal/onvif/ptz.go), which reads Status before every
+// move.
 package pixyd
 
 import (

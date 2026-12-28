@@ -46,9 +46,11 @@ done
 status=0
 if command -v uv >/dev/null 2>&1; then
 	uv run --quiet --no-project --with 'onvif-zeep-async==4.0.*' \
-		python "$root/tests/frigate-onvif/probe.py" 127.0.0.1 "$onvif_port" "$user" "$password" "$@" || status=$?
+		python "$root/tests/frigate-onvif/probe.py" 127.0.0.1 "$onvif_port" "$user" "$password" \
+		--pixyd "http://127.0.0.1:$pixyd_port" "$@" || status=$?
 else
-	python3 "$root/tests/frigate-onvif/probe.py" 127.0.0.1 "$onvif_port" "$user" "$password" "$@" || status=$?
+	python3 "$root/tests/frigate-onvif/probe.py" 127.0.0.1 "$onvif_port" "$user" "$password" \
+		--pixyd "http://127.0.0.1:$pixyd_port" "$@" || status=$?
 fi
 if [ $status -ne 0 ]; then
 	echo "--- bridge log ---" >&2

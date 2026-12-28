@@ -29,9 +29,10 @@ Design and plan: issue #5; one step issue per pull request (#6 to #10).
 ## Safety rules for the camera
 
 - Refuse PTZ while pixyd reports `camera: privacy` or `tracking`. This check
-  belongs to the ONVIF PTZ service (`internal/onvif/ptz`, step 3, #8), which
-  reads the daemon status before every move; `internal/pixyd` only enforces
-  request limits (device ranges, `TiltSafeMin`, preset names).
+  belongs to the ONVIF PTZ service (`guard` in `internal/onvif/ptz.go`),
+  which reads the daemon status before every move and during continuous
+  moves; `internal/pixyd` only enforces request limits (device ranges,
+  `TiltSafeMin`, preset names).
 - Never move tilt to -85° or below (the firmware's tilt-down privacy trap);
   `pixyd.Client.SetTilt` refuses anything below `pixyd.TiltSafeMin` (-84).
 - Never use `preset push` / `preset pull` (hardware slots).
@@ -60,7 +61,8 @@ tests/frigate-onvif/run.sh                          # needs uv, or python3 with 
 with the library Frigate pins, in lenient and strict zeep mode. zeep stops
 reading a sequence at the first unexpected element, even when lenient, so
 keep response elements in ONVIF schema order. A new ONVIF operation Frigate
-uses belongs in the probe.
+uses belongs in the probe. `run.sh` passes `--pixyd` so the probe checks the
+moves on fake-pixyd (its `/fake/` test control) and the privacy refusal.
 
 Install the Pact FFI library with
 `go install github.com/pact-foundation/pact-go/v2@v2.9.2 && pact-go install --libDir DIR`,

@@ -69,8 +69,11 @@ type Options struct {
 
 	Video Video
 
-	// Pixyd provides the model and version for GetDeviceInformation.
-	Pixyd StatusSource
+	// Pixyd is the camera. It provides the model and version for
+	// GetDeviceInformation and, when set, enables the PTZ service.
+	Pixyd Camera
+	// PTZ tunes the PTZ emulation (zero values: DefaultPTZOptions).
+	PTZ PTZOptions
 
 	Hostname      string
 	SerialNumber  string
@@ -112,9 +115,11 @@ type Server struct {
 	// profileExtras render extra configurations appended to the media
 	// profile (the PTZ service adds its PTZConfiguration).
 	profileExtras []func() soap.Node
+	ptz           *ptzService
 }
 
-// New returns a server with the Device and Media services.
+// New returns a server with the Device and Media services, and the PTZ
+// service when opts.Pixyd is set.
 func New(opts Options) (*Server, error) {
 	opts.Credentials.Username = strings.TrimSpace(opts.Credentials.Username)
 	opts.Credentials.Password = strings.TrimSpace(opts.Credentials.Password)
@@ -145,6 +150,9 @@ func New(opts Options) (*Server, error) {
 	}
 	s.registerDevice()
 	s.registerMedia()
+	if opts.Pixyd != nil {
+		s.registerPTZ(opts.Pixyd)
+	}
 	return s, nil
 }
 

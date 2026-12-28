@@ -30,6 +30,7 @@ type testBridge struct {
 	url   string // base URL of the ONVIF server
 	host  string // host:port of the ONVIF server
 	pixyd *fakepixyd.Daemon
+	srv   *Server
 }
 
 var nonceCounter atomic.Int64
@@ -61,7 +62,7 @@ func newTestBridge(t *testing.T, mutate func(*Options)) *testBridge {
 	}
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
-	return &testBridge{t: t, url: ts.URL, host: strings.TrimPrefix(ts.URL, "http://"), pixyd: fake}
+	return &testBridge{t: t, url: ts.URL, host: strings.TrimPrefix(ts.URL, "http://"), pixyd: fake, srv: srv}
 }
 
 // security renders a PasswordDigest UsernameToken header like zeep's.
@@ -89,7 +90,7 @@ type response struct {
 func (b *testBridge) post(path, header, body string) response {
 	b.t.Helper()
 	env := `<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="` + soap.NsSOAP12 + `" ` +
-		`xmlns:tds="` + soap.NsTDS + `" xmlns:trt="` + soap.NsTRT + `" xmlns:tt="` + soap.NsTT + `">` +
+		`xmlns:tds="` + soap.NsTDS + `" xmlns:trt="` + soap.NsTRT + `" xmlns:tt="` + soap.NsTT + `" xmlns:tptz="` + soap.NsTPTZ + `">` +
 		`<s:Header>` + header + `</s:Header><s:Body>` + body + `</s:Body></s:Envelope>`
 	resp, err := http.Post(b.url+path, "application/soap+xml; charset=utf-8", strings.NewReader(env))
 	if err != nil {
@@ -217,10 +218,8 @@ func TestCapabilitiesAdvertiseConnectionAddress(t *testing.T) {
 		"<tt:XAddr>http://"+b.host+DevicePath+"</tt:XAddr>",
 		"<tt:XAddr>http://"+b.host+MediaPath+"</tt:XAddr>",
 		"<tt:RTP_RTSP_TCP>true</tt:RTP_RTSP_TCP>",
+		"<tt:PTZ><tt:XAddr>http://"+b.host+PTZPath+"</tt:XAddr></tt:PTZ>",
 	)
-	if strings.Contains(body, "<tt:PTZ>") {
-		t.Error("PTZ capability before the PTZ service exists")
-	}
 	media := b.call(DevicePath, `<tds:GetCapabilities><tds:Category>Media</tds:Category></tds:GetCapabilities>`).ok(t)
 	if strings.Contains(media, "<tt:Device>") || !strings.Contains(media, "<tt:Media>") {
 		t.Errorf("Media category: %s", media)

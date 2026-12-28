@@ -27,6 +27,12 @@ const (
 	DefaultUsername = "onvif"
 	DefaultRTSPPort = 8554
 	DefaultRTSPPath = "pixy"
+
+	// Motor speed estimates (degrees or zoom percent per second) until
+	// measured on hardware.
+	DefaultPanSpeed  = 60
+	DefaultTiltSpeed = 45
+	DefaultZoomSpeed = 20
 )
 
 // CredentialName is the file the password is read from in systemd's
@@ -69,6 +75,14 @@ type Config struct {
 	VideoWidth     int
 	VideoHeight    int
 	VideoFrameRate int
+
+	// PanSpeed and TiltSpeed (degrees per second) and ZoomSpeed (zoom
+	// percent per second) are the camera's motor speeds. A continuous move
+	// at full velocity moves this fast; PTZ MoveStatus estimates the end of
+	// a move from them.
+	PanSpeed  float64
+	TiltSpeed float64
+	ZoomSpeed float64
 }
 
 // Parse reads the configuration from args (without the program name) and
@@ -94,11 +108,25 @@ func Parse(name string, args []string, getenv func(string) string, output io.Wri
 		}
 		return n
 	}
+	envFloat := func(key string, def float64) float64 {
+		v := getenv(EnvPrefix + key)
+		if v == "" {
+			return def
+		}
+		n, err := strconv.ParseFloat(v, 64)
+		if err != nil && envErr == nil {
+			envErr = fmt.Errorf("%s%s=%q: not a number", EnvPrefix, key, v)
+		}
+		return n
+	}
 	str := func(p *string, flagName, key, def, usage string) {
 		fs.StringVar(p, flagName, env(key, def), usage+" (env "+EnvPrefix+key+")")
 	}
 	num := func(p *int, flagName, key string, def int, usage string) {
 		fs.IntVar(p, flagName, envInt(key, def), usage+" (env "+EnvPrefix+key+")")
+	}
+	float := func(p *float64, flagName, key string, def float64, usage string) {
+		fs.Float64Var(p, flagName, envFloat(key, def), usage+" (env "+EnvPrefix+key+")")
 	}
 
 	var c Config
@@ -116,6 +144,9 @@ func Parse(name string, args []string, getenv func(string) string, output io.Wri
 	num(&c.VideoWidth, "video-width", "VIDEO_WIDTH", 640, "stream width reported in the media profile")
 	num(&c.VideoHeight, "video-height", "VIDEO_HEIGHT", 360, "stream height reported in the media profile")
 	num(&c.VideoFrameRate, "video-frame-rate", "VIDEO_FRAME_RATE", 30, "frame rate reported in the media profile")
+	float(&c.PanSpeed, "pan-speed", "PAN_SPEED", DefaultPanSpeed, "pan motor speed in degrees per second")
+	float(&c.TiltSpeed, "tilt-speed", "TILT_SPEED", DefaultTiltSpeed, "tilt motor speed in degrees per second")
+	float(&c.ZoomSpeed, "zoom-speed", "ZOOM_SPEED", DefaultZoomSpeed, "zoom speed in percent per second")
 	if envErr != nil {
 		return Config{}, envErr
 	}
@@ -130,6 +161,14 @@ func Parse(name string, args []string, getenv func(string) string, output io.Wri
 	}
 	if _, _, err := net.SplitHostPort(c.Listen); err != nil {
 		return Config{}, fmt.Errorf("-listen %q: %w", c.Listen, err)
+	}
+	for _, sp := range []struct {
+		name string
+		v    float64
+	}{{"-pan-speed", c.PanSpeed}, {"-tilt-speed", c.TiltSpeed}, {"-zoom-speed", c.ZoomSpeed}} {
+		if !(sp.v > 0 && sp.v <= 1000) {
+			return Config{}, fmt.Errorf("%s %v: must be above 0 and at most 1000", sp.name, sp.v)
+		}
 	}
 	if c.PixydURL == "" {
 		return Config{}, errors.New("-pixyd-url is empty")
