@@ -27,7 +27,7 @@ esac
 jq 'del(.info.license)' "$tmp/raw.json" >"$tmp/spec.json"
 
 if [ ! -x "$tools/node_modules/.bin/swagger-mock-validator" ]; then
-	(cd "$tools" && npm ci --silent --no-audit --no-fund)
+	(cd "$tools" && npm ci --loglevel=error --no-audit --no-fund)
 fi
 echo "Checking $(basename "$pact") against $spec"
 "$tools/node_modules/.bin/swagger-mock-validator" "$tmp/spec.json" "$pact"
