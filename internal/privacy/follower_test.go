@@ -123,9 +123,11 @@ func TestSwitchOffAndOn(t *testing.T) {
 	r.wantMode("privacy") // immediately
 	r.sw.on = true
 	r.tick(interval)
-	r.wantMode("privacy") // debounced
+	r.wantMode("privacy") // debounced: on for 0 s
 	r.tick(interval)
-	r.wantMode("idle")
+	r.wantMode("privacy") // on for 3 s < 5 s
+	r.tick(interval)
+	r.wantMode("idle") // on for 6 s
 	r.wantCommands("privacy", "idle")
 }
 
@@ -154,6 +156,8 @@ func TestFrigateUnreachable(t *testing.T) {
 	// Frigate is back and says on: the lens opens again after the delay.
 	r.sw.err = nil
 	r.tick(interval)
+	r.tick(interval)
+	r.wantMode("privacy")
 	r.tick(interval)
 	r.wantMode("idle")
 }
@@ -190,8 +194,9 @@ func TestLocalPrivacyRespectedWhileOn(t *testing.T) {
 	r.sw.on = false
 	r.tick(interval)
 	r.sw.on = true
-	r.tick(interval)
-	r.tick(interval)
+	for range 3 {
+		r.tick(interval)
+	}
 	r.wantMode("idle")
 }
 
