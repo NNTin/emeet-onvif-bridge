@@ -2,7 +2,8 @@
 //
 // It wraps the client generated from the pinned provider contract
 // (package pixydapi) with the small, typed surface the bridge needs: daemon
-// status, the camera position, absolute moves and presets, and the live-view
+// status, the camera position, absolute moves, presets, privacy on and off
+// (EnablePrivacy, Idle), and the live-view
 // request go2rtc sends (OpenStream). Every request it can send is covered by
 // the consumer contract tests in pact_test.go.
 //
@@ -259,6 +260,28 @@ func (c *Client) SetZoom(ctx context.Context, zoom int) (MoveResult, error) {
 // Center resets pan, tilt and zoom.
 func (c *Client) Center(ctx context.Context) (MoveResult, error) {
 	r, err := c.api.CenterCameraWithResponse(ctx)
+	if err != nil {
+		return MoveResult{}, err
+	}
+	return actionResult(r.JSON200, r.HTTPResponse, r.Body)
+}
+
+// EnablePrivacy covers the lens (camera mode privacy). While privacy is the
+// intent, pixyd refuses the stream and snapshots. Without a camera it fails
+// with device.not_found and the intent does not change.
+func (c *Client) EnablePrivacy(ctx context.Context) (MoveResult, error) {
+	r, err := c.api.EnablePrivacyWithResponse(ctx)
+	if err != nil {
+		return MoveResult{}, err
+	}
+	return actionResult(r.JSON200, r.HTTPResponse, r.Body)
+}
+
+// Idle leaves privacy (or tracking): the lens opens and the head stays
+// still (camera mode idle). Without a camera it fails with
+// device.not_found.
+func (c *Client) Idle(ctx context.Context) (MoveResult, error) {
+	r, err := c.api.StopTrackingWithResponse(ctx)
 	if err != nil {
 		return MoveResult{}, err
 	}

@@ -19,7 +19,8 @@ type Operation struct {
 func (o Operation) String() string { return o.Method + " " + o.Path }
 
 // RequiredOperations are the emeet-pixyd operations the deployment depends
-// on: the ones the bridge calls, and GET /api/stream, which go2rtc reads the
+// on: the ones the bridge calls (including privacy on and off, which follow
+// Frigate's camera switch), and GET /api/stream, which go2rtc reads the
 // live view from (see OpenStream). The consumer contract tests cover each of
 // them, and Compatibility checks a running daemon's /openapi.json for them.
 var RequiredOperations = []Operation{
@@ -35,6 +36,8 @@ var RequiredOperations = []Operation{
 	{http.MethodPost, "/api/preset/load/{name}"},
 	{http.MethodPost, "/api/preset/delete/{name}"},
 	{http.MethodGet, "/api/stream"},
+	{http.MethodPost, "/api/privacy"},
+	{http.MethodPost, "/api/idle"},
 }
 
 // CompatibilityReport is the result of checking a daemon's API description.

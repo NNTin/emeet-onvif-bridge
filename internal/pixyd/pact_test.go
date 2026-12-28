@@ -118,9 +118,13 @@ func statusBody(mode Mode, online bool) obj {
 }
 
 func actionBody(message string, ptz obj) obj {
+	return actionBodyMode(message, ModeIdle, ptz)
+}
+
+func actionBodyMode(message string, mode Mode, ptz obj) obj {
 	m := obj{
 		"message": matchers.Like(message),
-		"status":  statusBody(ModeIdle, true),
+		"status":  statusBody(mode, true),
 	}
 	if ptz != nil {
 		m["ptz"] = ptz
@@ -473,6 +477,75 @@ func TestPactStreamRefused(t *testing.T) {
 				var pe *Error
 				if !errors.As(err, &pe) || pe.HTTPStatus != 503 || pe.Code != tc.code {
 					return fmt.Errorf("err = %v, want %s", err, tc.code)
+				}
+				return nil
+			}))
+		})
+	}
+}
+
+// Privacy follows Frigate's camera switch: off covers the lens, on leaves
+// privacy for idle (lens open, head still).
+func TestPactPrivacyCommands(t *testing.T) {
+	cases := []struct {
+		name, state, path string
+		mode              Mode
+		call              func(*Client, context.Context) (MoveResult, error)
+	}{
+		{"privacy", stateIdle, "/api/privacy", ModePrivacy, (*Client).EnablePrivacy},
+		{"idle", statePrivacy, "/api/idle", ModeIdle, (*Client).Idle},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newPact(t)
+			p.AddInteraction().
+				Given(tc.state).
+				UponReceiving("a request to switch the camera to "+tc.name).
+				WithRequest("POST", tc.path).
+				WillRespondWith(200, jsonResponse(actionBodyMode("camera: "+tc.name, tc.mode, nil)))
+			expect(t, p.ExecuteTest(t, func(cfg consumer.MockServerConfig) error {
+				c, err := clientFor(cfg)
+				if err != nil {
+					return err
+				}
+				res, err := tc.call(c, context.Background())
+				if err != nil {
+					return err
+				}
+				if res.Status.Mode != tc.mode {
+					return fmt.Errorf("mode after %s = %s", tc.name, res.Status.Mode)
+				}
+				return nil
+			}))
+		})
+	}
+}
+
+// Without a camera the mode write fails; the privacy follower retries.
+func TestPactPrivacyCommandsOffline(t *testing.T) {
+	cases := []struct {
+		name, path string
+		call       func(*Client, context.Context) (MoveResult, error)
+	}{
+		{"privacy", "/api/privacy", (*Client).EnablePrivacy},
+		{"idle", "/api/idle", (*Client).Idle},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newPact(t)
+			p.AddInteraction().
+				Given(stateOffline).
+				UponReceiving("a request to switch the camera to "+tc.name+" while the camera is offline").
+				WithRequest("POST", tc.path).
+				WillRespondWith(503, problemResponse(503, "device.not_found", tc.name+": device not found"))
+			expect(t, p.ExecuteTest(t, func(cfg consumer.MockServerConfig) error {
+				c, err := clientFor(cfg)
+				if err != nil {
+					return err
+				}
+				_, err = tc.call(c, context.Background())
+				if !HasCode(err, "device.not_found") {
+					return fmt.Errorf("err = %v, want device.not_found", err)
 				}
 				return nil
 			}))

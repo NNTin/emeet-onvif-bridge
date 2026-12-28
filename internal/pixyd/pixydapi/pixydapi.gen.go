@@ -459,6 +459,13 @@ type ClientInterface interface {
 	// Corresponds with GET /api/health (the `GetHealth` operationId).
 	GetHealth(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// StopTracking Stop tracking
+	//
+	// Stops following and leaves the lens open: the camera stays on but does not move.
+	//
+	// Corresponds with POST /api/idle (the `StopTracking` operationId).
+	StopTracking(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// GetPresets List the saved presets
 	//
 	// Every saved preset with its position, sorted by name, and the maximum number of presets the daemon stores.
@@ -486,6 +493,13 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /api/preset/save/{name} (the `SavePreset` operationId).
 	SavePreset(ctx context.Context, name string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// EnablePrivacy Cover the lens
+	//
+	// Closes the hardware shutter. While privacy is the intent, the snapshot and stream endpoints refuse to serve frames.
+	//
+	// Corresponds with POST /api/privacy (the `EnablePrivacy` operationId).
+	EnablePrivacy(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetPTZ Read the camera position
 	//
@@ -597,6 +611,23 @@ func (c *Client) GetHealth(ctx context.Context, reqEditors ...RequestEditorFn) (
 	return c.Client.Do(req)
 }
 
+// StopTracking Stop tracking
+//
+// Stops following and leaves the lens open: the camera stays on but does not move.
+//
+// Corresponds with POST /api/idle (the `StopTracking` operationId).
+func (c *Client) StopTracking(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewStopTrackingRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // GetPresets List the saved presets
 //
 // Every saved preset with its position, sorted by name, and the maximum number of presets the daemon stores.
@@ -655,6 +686,23 @@ func (c *Client) LoadPreset(ctx context.Context, name string, reqEditors ...Requ
 // Corresponds with POST /api/preset/save/{name} (the `SavePreset` operationId).
 func (c *Client) SavePreset(ctx context.Context, name string, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewSavePresetRequest(c.Server, name)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// EnablePrivacy Cover the lens
+//
+// Closes the hardware shutter. While privacy is the intent, the snapshot and stream endpoints refuse to serve frames.
+//
+// Corresponds with POST /api/privacy (the `EnablePrivacy` operationId).
+func (c *Client) EnablePrivacy(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewEnablePrivacyRequest(c.Server)
 	if err != nil {
 		return nil, err
 	}
@@ -884,6 +932,33 @@ func NewGetHealthRequest(server string) (*http.Request, error) {
 	return req, nil
 }
 
+// NewStopTrackingRequest constructs an http.Request for the StopTracking method
+func NewStopTrackingRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/api/idle"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewGetPresetsRequest constructs an http.Request for the GetPresets method
 func NewGetPresetsRequest(server string) (*http.Request, error) {
 	var err error
@@ -996,6 +1071,33 @@ func NewSavePresetRequest(server string, name string) (*http.Request, error) {
 	}
 
 	operationPath := "/api/preset/save/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewEnablePrivacyRequest constructs an http.Request for the EnablePrivacy method
+func NewEnablePrivacyRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/api/privacy"
 	if operationPath[0] == '/' {
 		operationPath = "." + operationPath
 	}
@@ -1276,6 +1378,15 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /api/health (the `GetHealth` operationId).
 	GetHealthWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetHealthResponse, error)
 
+	// StopTrackingWithResponse Stop tracking
+	//
+	// Stops following and leaves the lens open: the camera stays on but does not move.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /api/idle (the `StopTracking` operationId).
+	StopTrackingWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*StopTrackingResponse, error)
+
 	// GetPresetsWithResponse List the saved presets
 	//
 	// Every saved preset with its position, sorted by name, and the maximum number of presets the daemon stores.
@@ -1311,6 +1422,15 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /api/preset/save/{name} (the `SavePreset` operationId).
 	SavePresetWithResponse(ctx context.Context, name string, reqEditors ...RequestEditorFn) (*SavePresetResponse, error)
+
+	// EnablePrivacyWithResponse Cover the lens
+	//
+	// Closes the hardware shutter. While privacy is the intent, the snapshot and stream endpoints refuse to serve frames.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /api/privacy (the `EnablePrivacy` operationId).
+	EnablePrivacyWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*EnablePrivacyResponse, error)
 
 	// GetPTZWithResponse Read the camera position
 	//
@@ -1498,6 +1618,61 @@ func (r GetHealthResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r GetHealthResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type StopTrackingResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Action
+	// ApplicationproblemJSON500 the response for an HTTP 500 `application/problem+json` response
+	ApplicationproblemJSON500 *Problem
+	// ApplicationproblemJSON503 the response for an HTTP 503 `application/problem+json` response
+	ApplicationproblemJSON503 *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r StopTrackingResponse) GetJSON200() *Action {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSON500 returns the response for an HTTP 500 `application/problem+json` response
+func (r StopTrackingResponse) GetApplicationproblemJSON500() *Problem {
+	return r.ApplicationproblemJSON500
+}
+
+// GetApplicationproblemJSON503 returns the response for an HTTP 503 `application/problem+json` response
+func (r StopTrackingResponse) GetApplicationproblemJSON503() *Problem {
+	return r.ApplicationproblemJSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r StopTrackingResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r StopTrackingResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r StopTrackingResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r StopTrackingResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -1760,6 +1935,61 @@ func (r SavePresetResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r SavePresetResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type EnablePrivacyResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Action
+	// ApplicationproblemJSON500 the response for an HTTP 500 `application/problem+json` response
+	ApplicationproblemJSON500 *Problem
+	// ApplicationproblemJSON503 the response for an HTTP 503 `application/problem+json` response
+	ApplicationproblemJSON503 *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r EnablePrivacyResponse) GetJSON200() *Action {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSON500 returns the response for an HTTP 500 `application/problem+json` response
+func (r EnablePrivacyResponse) GetApplicationproblemJSON500() *Problem {
+	return r.ApplicationproblemJSON500
+}
+
+// GetApplicationproblemJSON503 returns the response for an HTTP 503 `application/problem+json` response
+func (r EnablePrivacyResponse) GetApplicationproblemJSON503() *Problem {
+	return r.ApplicationproblemJSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r EnablePrivacyResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r EnablePrivacyResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r EnablePrivacyResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r EnablePrivacyResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -2168,6 +2398,21 @@ func (c *ClientWithResponses) GetHealthWithResponse(ctx context.Context, reqEdit
 	return ParseGetHealthResponse(rsp)
 }
 
+// StopTrackingWithResponse Stop tracking
+//
+// Stops following and leaves the lens open: the camera stays on but does not move.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /api/idle (the `StopTracking` operationId).
+func (c *ClientWithResponses) StopTrackingWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*StopTrackingResponse, error) {
+	rsp, err := c.StopTracking(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseStopTrackingResponse(rsp)
+}
+
 // GetPresetsWithResponse List the saved presets
 //
 // Every saved preset with its position, sorted by name, and the maximum number of presets the daemon stores.
@@ -2226,6 +2471,21 @@ func (c *ClientWithResponses) SavePresetWithResponse(ctx context.Context, name s
 		return nil, err
 	}
 	return ParseSavePresetResponse(rsp)
+}
+
+// EnablePrivacyWithResponse Cover the lens
+//
+// Closes the hardware shutter. While privacy is the intent, the snapshot and stream endpoints refuse to serve frames.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /api/privacy (the `EnablePrivacy` operationId).
+func (c *ClientWithResponses) EnablePrivacyWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*EnablePrivacyResponse, error) {
+	rsp, err := c.EnablePrivacy(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseEnablePrivacyResponse(rsp)
 }
 
 // GetPTZWithResponse Read the camera position
@@ -2443,6 +2703,46 @@ func ParseGetHealthResponse(rsp *http.Response) (*GetHealthResponse, error) {
 	return response, nil
 }
 
+// ParseStopTrackingResponse parses an HTTP response from a StopTrackingWithResponse call
+func ParseStopTrackingResponse(rsp *http.Response) (*StopTrackingResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &StopTrackingResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Action
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseGetPresetsResponse parses an HTTP response from a GetPresetsWithResponse call
 func ParseGetPresetsResponse(rsp *http.Response) (*GetPresetsResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -2625,6 +2925,46 @@ func ParseSavePresetResponse(rsp *http.Response) (*SavePresetResponse, error) {
 			return nil, err
 		}
 		response.ApplicationproblemJSON422 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseEnablePrivacyResponse parses an HTTP response from a EnablePrivacyWithResponse call
+func ParseEnablePrivacyResponse(rsp *http.Response) (*EnablePrivacyResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &EnablePrivacyResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Action
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
 		var dest Problem
