@@ -1,0 +1,239 @@
+// Package fakepixyd is an in-memory stand-in for emeet-pixyd's HTTP JSON
+// API, for tests and local development without a camera. It implements the
+// operations the bridge uses (pixyd.RequiredOperations) with the provider's
+// response shapes; the consumer contract tests keep the bridge honest
+// against the real provider spec.
+package fakepixyd
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"sort"
+	"sync"
+)
+
+// Daemon is a fake emeet-pixyd.
+type Daemon struct {
+	mu      sync.Mutex
+	mode    string // idle, tracking, privacy
+	online  bool
+	pos     position
+	presets map[string]position
+	spec    []byte
+	moves   []string
+}
+
+type position struct {
+	Pan  int `json:"pan"`
+	Tilt int `json:"tilt"`
+	Zoom int `json:"zoom"`
+}
+
+// New returns a fake daemon that is online and idle at the center. spec,
+// when not nil, is served as /openapi.json.
+func New(spec []byte) *Daemon {
+	return &Daemon{mode: "idle", online: true, pos: position{Zoom: 100}, presets: map[string]position{}, spec: spec}
+}
+
+// SetMode sets the camera mode: idle, tracking or privacy.
+func (d *Daemon) SetMode(mode string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.mode = mode
+}
+
+// SetOnline sets whether the camera is connected.
+func (d *Daemon) SetOnline(online bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.online = online
+}
+
+// Position returns the current position.
+func (d *Daemon) Position() (pan, tilt, zoom int) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.pos.Pan, d.pos.Tilt, d.pos.Zoom
+}
+
+// Moves returns the move commands received, e.g. "pan 20".
+func (d *Daemon) Moves() []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return append([]string(nil), d.moves...)
+}
+
+func (d *Daemon) status() map[string]any {
+	s := map[string]any{
+		"camera": d.mode, "device": "/dev/video0", "model": "PIXY",
+		"online": d.online, "controllable": d.online, "inCall": false,
+		"auto": "off", "audio": "live", "gesture": false, "version": "fake",
+		"degraded": false, "trackMode": "none",
+	}
+	if len(d.presets) > 0 {
+		names := make([]string, 0, len(d.presets))
+		for n := range d.presets {
+			names = append(names, n)
+		}
+		sort.Strings(names)
+		s["presets"] = names
+	}
+	return s
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(v)
+}
+
+func problem(w http.ResponseWriter, status int, code, detail string) {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(map[string]any{
+		"title": http.StatusText(status), "status": status, "detail": detail, "code": code,
+	})
+}
+
+// ServeHTTP implements the API.
+func (d *Daemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	d.mux().ServeHTTP(w, r)
+}
+
+func (d *Daemon) mux() *http.ServeMux {
+	m := http.NewServeMux()
+	m.HandleFunc("GET /openapi.json", func(w http.ResponseWriter, r *http.Request) {
+		if d.spec == nil {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Write(d.spec)
+	})
+	m.HandleFunc("GET /api/status", func(w http.ResponseWriter, _ *http.Request) {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		writeJSON(w, 200, d.status())
+	})
+	m.HandleFunc("GET /api/health", func(w http.ResponseWriter, _ *http.Request) {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		status, code := "ok", 200
+		if !d.online {
+			status, code = "offline", 503
+		}
+		writeJSON(w, code, map[string]any{"status": status, "camera": d.mode, "version": "fake", "degraded": false})
+	})
+	m.HandleFunc("GET /api/ptz", func(w http.ResponseWriter, _ *http.Request) {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		if !d.online {
+			problem(w, 503, "device.not_found", "ptz: device not found")
+			return
+		}
+		writeJSON(w, 200, d.pos)
+	})
+	for _, axis := range []struct {
+		name     string
+		min, max int
+		set      func(*position, int)
+	}{
+		{"pan", -150, 150, func(p *position, v int) { p.Pan = v }},
+		{"tilt", -90, 90, func(p *position, v int) { p.Tilt = v }},
+		{"zoom", 100, 150, func(p *position, v int) { p.Zoom = v }},
+	} {
+		m.HandleFunc("POST /api/ptz/"+axis.name, func(w http.ResponseWriter, r *http.Request) {
+			var body map[string]int
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				problem(w, 422, "api.validation_failed", "validation failed")
+				return
+			}
+			v, ok := body[axis.name]
+			if !ok || len(body) != 1 || v < axis.min || v > axis.max {
+				problem(w, 422, "api.validation_failed", "validation failed")
+				return
+			}
+			d.mu.Lock()
+			defer d.mu.Unlock()
+			if !d.online {
+				problem(w, 503, "device.not_found", axis.name+": device not found")
+				return
+			}
+			axis.set(&d.pos, v)
+			d.moves = append(d.moves, fmt.Sprintf("%s %d", axis.name, v))
+			d.action(w, axis.name+" moved", true)
+		})
+	}
+	m.HandleFunc("POST /api/center", func(w http.ResponseWriter, _ *http.Request) {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		if !d.online {
+			problem(w, 503, "device.not_found", "center: device not found")
+			return
+		}
+		d.pos = position{Zoom: 100}
+		d.moves = append(d.moves, "center")
+		d.action(w, "centered", true)
+	})
+	m.HandleFunc("GET /api/preset", func(w http.ResponseWriter, _ *http.Request) {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		names := make([]string, 0, len(d.presets))
+		for n := range d.presets {
+			names = append(names, n)
+		}
+		sort.Strings(names)
+		list := make([]map[string]any, 0, len(names))
+		for _, n := range names {
+			list = append(list, map[string]any{"name": n, "position": d.presets[n]})
+		}
+		writeJSON(w, 200, map[string]any{"limit": 16, "presets": list})
+	})
+	m.HandleFunc("POST /api/preset/{verb}/{name}", func(w http.ResponseWriter, r *http.Request) {
+		name := r.PathValue("name")
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		switch r.PathValue("verb") {
+		case "save":
+			if _, exists := d.presets[name]; !exists && len(d.presets) >= 16 {
+				problem(w, 422, "preset.limit", "preset save: limit reached")
+				return
+			}
+			d.presets[name] = d.pos
+			d.action(w, "preset saved", false)
+		case "load":
+			p, ok := d.presets[name]
+			if !ok {
+				problem(w, 404, "preset.not_found", "preset load "+name+": preset not found")
+				return
+			}
+			if !d.online {
+				problem(w, 503, "device.not_found", "preset load: device not found")
+				return
+			}
+			d.pos = p
+			d.moves = append(d.moves, "preset "+name)
+			d.action(w, "preset loaded", true)
+		case "delete":
+			if _, ok := d.presets[name]; !ok {
+				problem(w, 404, "preset.not_found", "preset delete "+name+": preset not found")
+				return
+			}
+			delete(d.presets, name)
+			d.action(w, "preset deleted", false)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	return m
+}
+
+// action answers an Action; d.mu must be held.
+func (d *Daemon) action(w http.ResponseWriter, msg string, withPos bool) {
+	a := map[string]any{"message": msg, "status": d.status()}
+	if withPos {
+		a["ptz"] = d.pos
+	}
+	writeJSON(w, 200, a)
+}

@@ -50,7 +50,15 @@ go vet ./...
 go generate ./...                                   # pixyd client
 go test -tags pact ./internal/pixyd/                # needs cgo + libpact_ffi
 scripts/verify-contract.sh                          # needs node + jq
+tests/frigate-onvif/run.sh                          # needs uv, or python3 with onvif-zeep-async 4.0
 ```
+
+`tests/frigate-onvif/probe.py` replays the ONVIF calls of Frigate 0.18.4
+(`frigate/ptz/onvif.py`, the Add camera probe in `frigate/api/camera.py`)
+with the library Frigate pins, in lenient and strict zeep mode. zeep stops
+reading a sequence at the first unexpected element, even when lenient, so
+keep response elements in ONVIF schema order. A new ONVIF operation Frigate
+uses belongs in the probe.
 
 Install the Pact FFI library with
 `go install github.com/pact-foundation/pact-go/v2@v2.9.2 && pact-go install --libDir DIR`,
