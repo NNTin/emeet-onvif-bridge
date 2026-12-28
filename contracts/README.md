@@ -15,18 +15,39 @@ bridge sends and reads.
    against a Pact mock server for every operation the bridge uses
    (`pixyd.RequiredOperations`) and rewrites the pact. CI fails when the
    committed pact differs from the regenerated one.
-2. `scripts/verify-contract.sh [SPEC]` checks every interaction of the pact
+2. `go test -tags pact ./internal/fakepixyd/` replays the committed pact
+   against the fake daemon (`internal/fakepixyd`, served by `cmd/fake-pixyd`)
+   with the pact-go provider verifier, so the fake used by the Frigate probe
+   and other integration tests keeps the same contract as the real
+   emeet-pixyd. The verifier sets up each interaction's provider state through
+   the fake's state handler (`providerStates` in `internal/fakepixyd`), which
+   resets the daemon first; the test fails when the pact names a state the
+   fake does not know. CI runs it in its own job. Do not run it in the same
+   `go test` invocation as step 1, which rewrites the pact file. When the
+   fake fails the pact, fix the fake, not the pact.
+3. `scripts/verify-contract.sh [SPEC]` checks every interaction of the pact
    (paths, methods, request bodies, status codes, response bodies) against a
    provider spec with
    [swagger-mock-validator](https://github.com/pactflow/swagger-mock-validator).
    CI runs it against the pinned spec on every change, and a scheduled
    workflow runs it daily against the latest spec of NNTin/emeet-pixyd and
    LarsArtmann/emeet-pixyd.
-3. At startup, and with `emeet-onvif-bridge check`, the bridge fetches the
+4. At startup, and with `emeet-onvif-bridge check`, the bridge fetches the
    running daemon's `/openapi.json` and reports required operations it lacks.
 
-There is no Pact broker. Provider-side verification of the pact against a
-running emeet-pixyd is a possible later addition in the provider's CI.
+There is no Pact broker. Verifying the pact against a running emeet-pixyd
+build without a camera is planned (issue #17, steps 2 and 3).
+
+### Provider states
+
+| State (`Given`) | How fake-pixyd sets it up |
+| --- | --- |
+| the camera is online and idle | reset: online, idle, centered, no presets |
+| the camera is offline | reset, then the camera is disconnected |
+| the camera is online and a preset named door exists | reset, then preset `door` at pan -40, tilt 5, zoom 120 |
+| the camera is online and no preset named xyz exists | reset |
+
+A consumer test with a new state needs a matching entry in `providerStates`.
 
 ## Updating the pinned spec
 
