@@ -49,6 +49,18 @@ build without a camera is planned (issue #17, steps 2 and 3).
 
 A consumer test with a new state needs a matching entry in `providerStates`.
 
+### Outside the pact
+
+The pact covers only the JSON calls of the bridge's pixyd client
+(`pixyd.RequiredOperations`). The video endpoints are not in it:
+
+- `GET /api/stream` (MJPEG) is read by go2rtc in the deployment, not by the
+  bridge, so neither the consumer tests nor the provider verification check
+  it. fake-pixyd serves synthetic frames there for the integration tests.
+- Snapshots come from go2rtc's frame endpoint by default. When
+  `-snapshot-source` points at pixyd's `GET /api/snapshot` instead, the
+  bridge only passes the image through; that call is not in the pact either.
+
 ## Updating the pinned spec
 
 When the bridge is moved to a newer emeet-pixyd build:
