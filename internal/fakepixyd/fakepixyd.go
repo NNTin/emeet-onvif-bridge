@@ -1,9 +1,10 @@
 // Package fakepixyd is an in-memory stand-in for emeet-pixyd's HTTP JSON
 // API, for tests and local development without a camera. It implements the
 // operations the bridge uses (pixyd.RequiredOperations) with the provider's
-// response shapes; the consumer contract tests keep the bridge honest
-// against the real provider spec. It also serves /api/stream and
-// /api/snapshot with synthetic frames, for go2rtc in integration tests.
+// response shapes. It also serves /api/stream and /api/snapshot with
+// synthetic frames, for go2rtc in integration tests. The consumer pact is
+// verified against it (pact_provider_test.go, see contracts/README.md), with
+// the provider states set up by SetProviderState.
 package fakepixyd
 
 import (
@@ -38,7 +39,62 @@ type position struct {
 // New returns a fake daemon that is online and idle at the center. spec,
 // when not nil, is served as /openapi.json.
 func New(spec []byte) *Daemon {
-	return &Daemon{mode: "idle", online: true, pos: position{Zoom: 100}, presets: map[string]position{}, spec: spec}
+	d := &Daemon{spec: spec}
+	d.reset()
+	return d
+}
+
+// Reset puts the daemon back into the state New returns it in: online, idle,
+// centered, no presets, no recorded moves and no OnMove hook. The served
+// spec is kept.
+func (d *Daemon) Reset() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.reset()
+}
+
+func (d *Daemon) reset() {
+	d.mode, d.online = "idle", true
+	d.pos = position{Zoom: 100}
+	d.presets = map[string]position{}
+	d.moves, d.onMove = nil, nil
+}
+
+// providerStates sets up the provider states named in the consumer pact
+// (contracts/pacts/), starting from a reset daemon. The names must match the
+// Given() states in internal/pixyd/pact_test.go.
+var providerStates = map[string]func(*Daemon){
+	"the camera is online and idle": func(*Daemon) {},
+	"the camera is offline":         func(d *Daemon) { d.online = false },
+	"the camera is online and a preset named door exists": func(d *Daemon) {
+		d.presets["door"] = position{Pan: -40, Tilt: 5, Zoom: 120}
+	},
+	"the camera is online and no preset named xyz exists": func(*Daemon) {},
+}
+
+// ProviderStates returns the names of the pact provider states the fake can
+// set up.
+func ProviderStates() []string {
+	names := make([]string, 0, len(providerStates))
+	for n := range providerStates {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// SetProviderState resets the daemon and sets up the named pact provider
+// state; it fails for a state the fake does not know.
+func (d *Daemon) SetProviderState(name string) error {
+	setup, ok := providerStates[name]
+	if !ok {
+		return fmt.Errorf("fakepixyd: unknown provider state %q", name)
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.reset()
+	setup(d)
+	return nil
 }
 
 // SetMode sets the camera mode: idle, tracking or privacy.

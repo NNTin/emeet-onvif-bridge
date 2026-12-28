@@ -134,3 +134,30 @@ func TestStreamAndSnapshot(t *testing.T) {
 		}
 	}
 }
+
+func TestSetProviderState(t *testing.T) {
+	d := New(nil)
+	d.SetMode("privacy")
+	d.SetPosition(10, 10, 110)
+	if err := d.SetProviderState("the camera is online and a preset named door exists"); err != nil {
+		t.Fatal(err)
+	}
+	if d.Mode() != "idle" {
+		t.Errorf("mode = %s, want idle", d.Mode())
+	}
+	if pan, tilt, zoom := d.Position(); pan != 0 || tilt != 0 || zoom != 100 {
+		t.Errorf("position = %d %d %d, want centered", pan, tilt, zoom)
+	}
+	if _, ok := d.presets["door"]; !ok {
+		t.Error("preset door missing")
+	}
+	if err := d.SetProviderState("the camera is offline"); err != nil || d.online {
+		t.Errorf("offline: online = %v, err = %v", d.online, err)
+	}
+	if len(d.presets) != 0 {
+		t.Errorf("presets survived a state change: %v", d.presets)
+	}
+	if err := d.SetProviderState("the camera is on fire"); err == nil {
+		t.Error("unknown state accepted")
+	}
+}
