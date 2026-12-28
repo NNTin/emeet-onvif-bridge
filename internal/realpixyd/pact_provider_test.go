@@ -52,9 +52,11 @@ var verifiedStates = map[string]func(context.Context, string) error{
 // reach, with the reason. Their interactions are verified against fake-pixyd
 // only.
 var skippedStates = map[string]string{
-	"the camera is online and idle":                       "needs a connected camera: without one, pixyd answers device.not_found (503) for position reads, moves and center",
-	"the camera is online and a preset named door exists": "needs a connected camera: saving a preset reads the camera position, so no preset can be created without one",
-	"the camera is online and no preset named xyz exists": "needs a connected camera: the precondition says online, and pixyd without a camera is offline",
+	"the camera is online and idle":                        "needs a connected camera: without one, pixyd answers device.not_found (503) for position reads, moves and center",
+	"the camera is online and a preset named door exists":  "needs a connected camera: saving a preset reads the camera position, so no preset can be created without one",
+	"the camera is online and no preset named xyz exists":  "needs a connected camera: the precondition says online, and pixyd without a camera is offline",
+	"the camera is online and in privacy mode":             "needs a connected camera: without one, pixyd answers the stream with stream.no_device before it checks privacy",
+	"the camera is online and another client is streaming": "needs a connected camera: without one, no stream starts that could hold the only stream slot",
 }
 
 type interaction struct {

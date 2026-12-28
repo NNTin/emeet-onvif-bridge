@@ -32,6 +32,8 @@ const (
 	stateOffline     = "the camera is offline"
 	statePresetDoor  = "the camera is online and a preset named door exists"
 	stateNoPresetXyz = "the camera is online and no preset named xyz exists"
+	statePrivacy     = "the camera is online and in privacy mode"
+	stateStreamInUse = "the camera is online and another client is streaming"
 )
 
 func TestMain(m *testing.M) {
@@ -412,4 +414,68 @@ func TestPactPresetNotFound(t *testing.T) {
 		}
 		return nil
 	}))
+}
+
+// go2rtc reads the live view from GET /api/stream; the bridge's OpenStream
+// sends the same request. Only the status and the content type are part of
+// the contract, not the frames.
+func TestPactStream(t *testing.T) {
+	p := newPact(t)
+	p.AddInteraction().
+		Given(stateIdle).
+		UponReceiving("a request for the live view").
+		WithRequest("GET", "/api/stream").
+		WillRespondWith(200, func(b *consumer.V3ResponseBuilder) {
+			// Pact compares Content-Type as a media type with its
+			// parameters and fails a regex matcher on it even for an equal
+			// value, so the value is exact: emeet-pixyd's boundary is
+			// always "frame".
+			b.Header("Content-Type", matchers.S("multipart/x-mixed-replace; boundary=frame"))
+		})
+	expect(t, p.ExecuteTest(t, func(cfg consumer.MockServerConfig) error {
+		c, err := clientFor(cfg)
+		if err != nil {
+			return err
+		}
+		s, err := c.OpenStream(context.Background())
+		if err != nil {
+			return err
+		}
+		return s.Body.Close()
+	}))
+}
+
+// pixyd refuses the stream with 503 and a stream.* problem code. go2rtc
+// retries later; the codes the provider spec does not list are covered by
+// the unit tests (TestOpenStreamRefusals).
+func TestPactStreamRefused(t *testing.T) {
+	cases := []struct {
+		state, description, code, detail string
+	}{
+		{stateOffline, "a request for the live view while the camera is offline", "stream.no_device", "no camera device"},
+		{statePrivacy, "a request for the live view in privacy mode", "stream.privacy", "camera in privacy mode"},
+		{stateStreamInUse, "a request for the live view while another client streams", "stream.in_use", "stream already in use"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.code, func(t *testing.T) {
+			p := newPact(t)
+			p.AddInteraction().
+				Given(tc.state).
+				UponReceiving(tc.description).
+				WithRequest("GET", "/api/stream").
+				WillRespondWith(503, problemResponse(503, tc.code, tc.detail))
+			expect(t, p.ExecuteTest(t, func(cfg consumer.MockServerConfig) error {
+				c, err := clientFor(cfg)
+				if err != nil {
+					return err
+				}
+				_, err = c.OpenStream(context.Background())
+				var pe *Error
+				if !errors.As(err, &pe) || pe.HTTPStatus != 503 || pe.Code != tc.code {
+					return fmt.Errorf("err = %v, want %s", err, tc.code)
+				}
+				return nil
+			}))
+		})
+	}
 }
