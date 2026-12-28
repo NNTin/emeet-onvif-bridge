@@ -57,7 +57,10 @@ type Config struct {
 	// mapping). Zero: the port each client connected to.
 	AdvertisePort int
 
-	// RTSPPort and RTSPPath locate the go2rtc stream on the advertised host.
+	// RTSPHost is the IP address of go2rtc in stream URIs. Empty: the
+	// advertised host (go2rtc on the bridge's machine).
+	RTSPHost string
+	// RTSPPort and RTSPPath locate the go2rtc stream.
 	RTSPPort int
 	RTSPPath string
 
@@ -107,6 +110,7 @@ func Parse(name string, args []string, getenv func(string) string, output io.Wri
 	str(&c.PasswordFile, "password-file", "PASSWORD_FILE", "", "file holding the ONVIF and RTSP password (default $CREDENTIALS_DIRECTORY/"+CredentialName+")")
 	str(&c.AdvertiseHost, "advertise-host", "ADVERTISE_HOST", "", "IP address put into ONVIF addresses (default: the address the client connected to)")
 	num(&c.AdvertisePort, "advertise-port", "ADVERTISE_PORT", 0, "ONVIF port put into addresses (default: the port the client connected to)")
+	str(&c.RTSPHost, "rtsp-host", "RTSP_HOST", "", "IP address of the RTSP server (go2rtc) in stream URIs (default: the advertised host)")
 	num(&c.RTSPPort, "rtsp-port", "RTSP_PORT", DefaultRTSPPort, "port of the RTSP server (go2rtc)")
 	str(&c.RTSPPath, "rtsp-path", "RTSP_PATH", DefaultRTSPPath, "stream path on the RTSP server")
 	num(&c.VideoWidth, "video-width", "VIDEO_WIDTH", 640, "stream width reported in the media profile")
@@ -132,6 +136,9 @@ func Parse(name string, args []string, getenv func(string) string, output io.Wri
 	}
 	if c.AdvertiseHost != "" && net.ParseIP(c.AdvertiseHost) == nil {
 		return Config{}, fmt.Errorf("-advertise-host %q: must be an IP address (Frigate's pod has no DNS)", c.AdvertiseHost)
+	}
+	if c.RTSPHost != "" && net.ParseIP(c.RTSPHost) == nil {
+		return Config{}, fmt.Errorf("-rtsp-host %q: must be an IP address (Frigate's pod has no DNS)", c.RTSPHost)
 	}
 	for _, p := range []struct {
 		name string

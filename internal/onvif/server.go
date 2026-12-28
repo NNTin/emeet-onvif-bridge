@@ -57,6 +57,11 @@ type Options struct {
 	// local port of the client's connection.
 	AdvertisePort int
 
+	// RTSPHost is the IP address of the RTSP server (go2rtc) in stream
+	// URIs. Empty: the advertised host. Set it when go2rtc runs on another
+	// machine than the bridge (for example on the camera host while the
+	// bridge reaches emeet-pixyd through an SSH forward).
+	RTSPHost     string
 	RTSPPort     int    // port of the RTSP server (go2rtc)
 	RTSPPath     string // stream path on the RTSP server, without leading slash
 	SnapshotPath string // HTTP path of the snapshot on the ONVIF port
@@ -115,6 +120,9 @@ func New(opts Options) (*Server, error) {
 	}
 	if opts.AdvertiseHost != "" && net.ParseIP(opts.AdvertiseHost) == nil {
 		return nil, errors.New("onvif: the advertised host must be an IP address (Frigate's pod has no DNS)")
+	}
+	if opts.RTSPHost != "" && net.ParseIP(opts.RTSPHost) == nil {
+		return nil, errors.New("onvif: the RTSP host must be an IP address (Frigate's pod has no DNS)")
 	}
 	if opts.Now == nil {
 		opts.Now = time.Now

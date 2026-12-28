@@ -1,6 +1,7 @@
 package onvif
 
 import (
+	"net"
 	"strings"
 
 	"github.com/NNTin/emeet-onvif-bridge/internal/onvif/soap"
@@ -180,7 +181,8 @@ func mediaURI(uri string) soap.Node {
 
 // getStreamURI answers the RTSP URI of the go2rtc stream, without
 // credentials: clients add their own (Frigate's Add camera dialog inserts
-// the ONVIF username and password).
+// the ONVIF username and password). The host is Options.RTSPHost, or the
+// advertised host when that is empty.
 func (s *Server) getStreamURI(c *call) (soap.Node, error) {
 	var req struct {
 		StreamSetup struct {
@@ -205,7 +207,11 @@ func (s *Server) getStreamURI(c *call) (soap.Node, error) {
 	default:
 		return soap.Node{}, soap.InvalidArgVal("ter:InvalidStreamSetup", "transport "+p+" is not offered; use RTSP")
 	}
-	uri := c.url("rtsp", s.opts.RTSPPort, "/"+strings.TrimPrefix(s.opts.RTSPPath, "/"))
+	host := c.host
+	if s.opts.RTSPHost != "" {
+		host = s.opts.RTSPHost
+	}
+	uri := "rtsp://" + net.JoinHostPort(host, itoa(s.opts.RTSPPort)) + "/" + strings.TrimPrefix(s.opts.RTSPPath, "/")
 	return soap.El("trt:GetStreamUriResponse", mediaURI(uri)), nil
 }
 

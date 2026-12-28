@@ -95,6 +95,7 @@ func serve(ctx context.Context, cfg config.Config, getenv func(string) string, c
 		Credentials:   wsse.Credentials{Username: cfg.Username, Password: password},
 		AdvertiseHost: cfg.AdvertiseHost,
 		AdvertisePort: cfg.AdvertisePort,
+		RTSPHost:      cfg.RTSPHost,
 		RTSPPort:      cfg.RTSPPort,
 		RTSPPath:      cfg.RTSPPath,
 		SnapshotPath:  onvif.SnapshotPath,

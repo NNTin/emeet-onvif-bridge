@@ -51,6 +51,7 @@ func TestInvalid(t *testing.T) {
 func TestValidation(t *testing.T) {
 	for _, args := range [][]string{
 		{"-advertise-host", "camera.local"},
+		{"-rtsp-host", "camera.local"},
 		{"-advertise-port", "70000"},
 		{"-rtsp-port", "0"},
 		{"-video-width", "0"},
@@ -62,8 +63,9 @@ func TestValidation(t *testing.T) {
 	if _, err := Parse("t", nil, env(map[string]string{"EMEET_ONVIF_BRIDGE_RTSP_PORT": "x"}), io.Discard); err == nil {
 		t.Error("accepted a non-numeric environment value")
 	}
-	c, err := Parse("t", []string{"-advertise-host", "192.0.2.10", "-rtsp-port", "554"}, env(nil), io.Discard)
-	if err != nil || c.AdvertiseHost != "192.0.2.10" || c.RTSPPort != 554 || c.Username != DefaultUsername {
+	c, err := Parse("t", []string{"-advertise-host", "192.0.2.10", "-rtsp-port", "554"},
+		env(map[string]string{"EMEET_ONVIF_BRIDGE_RTSP_HOST": "192.0.2.20"}), io.Discard)
+	if err != nil || c.AdvertiseHost != "192.0.2.10" || c.RTSPHost != "192.0.2.20" || c.RTSPPort != 554 || c.Username != DefaultUsername {
 		t.Errorf("config = %+v, err %v", c, err)
 	}
 }

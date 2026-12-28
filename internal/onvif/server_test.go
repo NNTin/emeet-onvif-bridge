@@ -231,6 +231,20 @@ func TestAdvertiseOverride(t *testing.T) {
 	contains(t, uri, "<tt:Uri>rtsp://192.0.2.10:8554/pixy</tt:Uri>")
 }
 
+// go2rtc on another machine than the bridge: only the stream URI moves.
+func TestRTSPHostOverride(t *testing.T) {
+	b := newTestBridge(t, func(o *Options) { o.RTSPHost = "192.0.2.20" })
+	uri := b.call(MediaPath, `<trt:GetStreamUri><trt:ProfileToken>profile_1</trt:ProfileToken></trt:GetStreamUri>`).ok(t)
+	contains(t, uri, "<tt:Uri>rtsp://192.0.2.20:8554/pixy</tt:Uri>")
+	caps := b.call(DevicePath, `<tds:GetCapabilities/>`).ok(t)
+	contains(t, caps, "<tt:XAddr>http://"+b.host+MediaPath+"</tt:XAddr>")
+	snap := b.call(MediaPath, `<trt:GetSnapshotUri><trt:ProfileToken>profile_1</trt:ProfileToken></trt:GetSnapshotUri>`).ok(t)
+	contains(t, snap, "<tt:Uri>http://"+b.host+SnapshotPath+"</tt:Uri>")
+	if _, err := New(Options{Credentials: wsse.Credentials{Username: "u", Password: "p"}, RTSPHost: "camera.local"}); err == nil {
+		t.Error("accepted a host name as RTSP host")
+	}
+}
+
 func TestServices(t *testing.T) {
 	b := newTestBridge(t, nil)
 	body := b.call(DevicePath, `<tds:GetServices><tds:IncludeCapability>true</tds:IncludeCapability></tds:GetServices>`).ok(t)

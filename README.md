@@ -57,6 +57,7 @@ to (Frigate's pod has no DNS), unless `-advertise-host` sets one.
 | `-password-file` | `EMEET_ONVIF_BRIDGE_PASSWORD_FILE` | `$CREDENTIALS_DIRECTORY/password` (systemd `LoadCredential=password:...`) |
 | `-advertise-host` | `EMEET_ONVIF_BRIDGE_ADVERTISE_HOST` | the address the client connected to (must be an IP) |
 | `-advertise-port` | `EMEET_ONVIF_BRIDGE_ADVERTISE_PORT` | the port the client connected to |
+| `-rtsp-host` | `EMEET_ONVIF_BRIDGE_RTSP_HOST` | the advertised host; set it to go2rtc's IP when go2rtc runs on another machine than the bridge |
 | `-rtsp-port` | `EMEET_ONVIF_BRIDGE_RTSP_PORT` | `8554` |
 | `-rtsp-path` | `EMEET_ONVIF_BRIDGE_RTSP_PATH` | `pixy` |
 | `-video-width`, `-video-height`, `-video-frame-rate` | `EMEET_ONVIF_BRIDGE_VIDEO_*` | `640`, `360`, `30` (reported in the media profile) |

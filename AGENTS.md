@@ -17,7 +17,9 @@ Design and plan: issue #5; one step issue per pull request (#6 to #10).
   pinned spec; do not edit `*.gen.go`, run `go generate ./...`.
 - **Where it runs** (#1): on the emeet-pixyd host by default (pixyd listens on
   127.0.0.1 only), or on another machine through an SSH local forward. The
-  pixyd URL is a setting; nothing assumes the same host.
+  pixyd URL is a setting; nothing assumes the same host. When go2rtc runs on
+  another machine than the bridge, `-rtsp-host` puts its IP into stream URIs
+  while the ONVIF addresses keep pointing at the bridge.
 - **Video**: the bridge does not stream itself. go2rtc on the camera host is
   the only reader of pixyd's MJPEG stream and serves it as RTSP; Frigate
   converts it to H.264.
