@@ -116,6 +116,7 @@ type Config struct {
 	FrigateJWTIssuer    string // client-assertion: iss (empty: client id)
 	FrigateJWTSubject   string // client-assertion: sub (empty: client id)
 	FrigateJWTAudience  string // client-assertion: aud (empty: token URL)
+	FrigateScope        string // client-assertion, client-credentials: OAuth2 scope (empty: none)
 	FrigatePoll         time.Duration
 	FrigateGrace        time.Duration
 	FrigateOnDelay      time.Duration
@@ -208,6 +209,7 @@ func Parse(name string, args []string, getenv func(string) string, output io.Wri
 	str(&c.FrigateKeyID, "frigate-key-id", "FRIGATE_KEY_ID", "", "client-assertion: kid of the key (default: its RFC 7638 thumbprint, as 'jwk' prints)")
 	str(&c.FrigateJWTIssuer, "frigate-jwt-issuer", "FRIGATE_JWT_ISSUER", "", "client-assertion: iss claim (default: the client id)")
 	str(&c.FrigateJWTSubject, "frigate-jwt-subject", "FRIGATE_JWT_SUBJECT", "", "client-assertion: sub claim (default: the client id)")
+	str(&c.FrigateScope, "frigate-scope", "FRIGATE_SCOPE", frigate.DefaultScope, "client-assertion, client-credentials: OAuth2 scope of the token request, so Frigate sees the account's name and groups (empty: none)")
 	str(&c.FrigateJWTAudience, "frigate-jwt-audience", "FRIGATE_JWT_AUDIENCE", "", "client-assertion: aud claim (default: the token URL)")
 	dur(&c.FrigatePoll, "frigate-poll", "FRIGATE_POLL", 3*time.Second, "how often Frigate's switch is read")
 	dur(&c.FrigateGrace, "frigate-grace", "FRIGATE_GRACE", 30*time.Second, "how long Frigate may be unreadable before the camera goes into privacy")
@@ -331,6 +333,7 @@ func (c Config) FrigateAuth() frigate.Auth {
 		ClientID:     c.FrigateClientID,
 		KeyFile:      c.FrigateKeyFile,
 		KeyID:        c.FrigateKeyID,
+		Scope:        c.FrigateScope,
 		Claims: frigate.Claims{
 			Issuer:   c.FrigateJWTIssuer,
 			Subject:  c.FrigateJWTSubject,

@@ -28,6 +28,8 @@ const (
 // grant adds the client's credentials to a client-credentials token request.
 type grant interface {
 	form() (url.Values, error)
+	// hint suggests the likely cause of a refused request (HTTP 400).
+	hint() string
 }
 
 // tokenSource gets JWTs with the OAuth2 client-credentials grant and keeps
@@ -41,6 +43,7 @@ type grant interface {
 // privacy follower sees Frigate as unreadable.
 type tokenSource struct {
 	url, clientID string
+	scope         string // empty: no scope parameter
 	grant         grant
 	hc            *http.Client
 	now           func() time.Time
@@ -61,8 +64,8 @@ type tokenSource struct {
 	refusedBackoff time.Duration
 }
 
-func newTokenSource(tokenURL, clientID string, g grant, hc *http.Client, now func() time.Time) *tokenSource {
-	return &tokenSource{url: tokenURL, clientID: clientID, grant: g, hc: hc, now: now}
+func newTokenSource(tokenURL, clientID, scope string, g grant, hc *http.Client, now func() time.Time) *tokenSource {
+	return &tokenSource{url: tokenURL, clientID: clientID, scope: scope, grant: g, hc: hc, now: now}
 }
 
 func (s *tokenSource) apply(ctx context.Context, req *http.Request) error {
@@ -152,6 +155,9 @@ func (s *tokenSource) fetch(ctx context.Context) (string, time.Duration, error) 
 	}
 	form.Set("grant_type", "client_credentials")
 	form.Set("client_id", s.clientID)
+	if s.scope != "" {
+		form.Set("scope", s.scope)
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.url, strings.NewReader(form.Encode()))
 	if err != nil {
 		return "", 0, err
@@ -177,6 +183,9 @@ func (s *tokenSource) fetch(ctx context.Context) (string, time.Duration, error) 
 		if body.Error != "" {
 			// OAuth2 error codes and descriptions are not secret.
 			e = fmt.Errorf("token endpoint: HTTP %d: %s %s", resp.StatusCode, body.Error, body.Description)
+		}
+		if resp.StatusCode == http.StatusBadRequest {
+			e = fmt.Errorf("%v (%s)", e, s.grant.hint())
 		}
 		if resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusUnauthorized {
 			e = fmt.Errorf("%w: %v", ErrAuth, e)

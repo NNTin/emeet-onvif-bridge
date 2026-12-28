@@ -75,6 +75,9 @@ const (
 	AuthBasic = "basic"
 )
 
+// DefaultScope is the OAuth2 scope the bridge asks for by default.
+const DefaultScope = "openid profile"
+
 // Modes lists the authentication modes.
 var Modes = []string{AuthNone, AuthClientAssertion, AuthTokenFile, AuthFrigateLogin, AuthClientCredentials, AuthBasic}
 
@@ -89,6 +92,10 @@ type Auth struct {
 	KeyFile      string // AuthClientAssertion: PEM P-256 private key
 	KeyID        string // AuthClientAssertion: kid; empty is the RFC 7638 thumbprint
 	Claims       Claims // AuthClientAssertion: iss, sub, aud overrides
+	// Scope is sent with the token request (AuthClientAssertion,
+	// AuthClientCredentials); empty sends none. DefaultScope lets Frigate
+	// see the account's name and groups, not just its default role.
+	Scope string
 
 	now func() time.Time // tests
 }
@@ -202,7 +209,7 @@ func newAuthorizer(a Auth, c *Client) (authorizer, error) {
 			}
 			g = passwordGrant{a.User, a.PasswordFile}
 		}
-		return newTokenSource(u.String(), a.ClientID, g, c.hc, a.now), nil
+		return newTokenSource(u.String(), a.ClientID, a.Scope, g, c.hc, a.now), nil
 	default:
 		return nil, fmt.Errorf("frigate auth %q: want one of %s", a.Mode, strings.Join(Modes, ", "))
 	}

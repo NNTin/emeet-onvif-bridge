@@ -26,6 +26,12 @@ const ClientAssertionType = "urn:ietf:params:oauth:client-assertion-type:jwt-bea
 // copied assertion is soon worthless. Each one has its own jti.
 const assertionLifetime = 3 * time.Minute
 
+// iatBackdate puts the assertion's iat this far in the past. authentik
+// refuses an iat in the future, and the Pi has no real-time clock: a
+// slightly fast clock (or one not yet synced) would make every assertion
+// fail. exp stays assertionLifetime after the real time; there is no nbf.
+const iatBackdate = time.Minute
+
 // LoadKey reads an ECDSA P-256 private key from a PEM file: "PRIVATE KEY"
 // (PKCS #8, as openssl genpkey writes) or "EC PRIVATE KEY" (SEC 1). Errors
 // never contain key material.
@@ -132,6 +138,10 @@ func newAssertionGrant(keyFile, kid, clientID, tokenURL string, c Claims, now fu
 	return &assertionGrant{keyFile: keyFile, kid: kid, clientID: clientID, claims: c, now: now}
 }
 
+func (g *assertionGrant) hint() string {
+	return "clock skew (is the time synced?) or a key the provider does not trust (kid, registered JWK)?"
+}
+
 func (g *assertionGrant) form() (url.Values, error) {
 	key, err := LoadKey(g.keyFile)
 	if err != nil {
@@ -162,7 +172,7 @@ func (g *assertionGrant) sign(key *ecdsa.PrivateKey) (string, error) {
 		"iss": g.claims.Issuer,
 		"sub": g.claims.Subject,
 		"aud": g.claims.Audience,
-		"iat": now.Unix(),
+		"iat": now.Add(-iatBackdate).Unix(),
 		"exp": now.Add(assertionLifetime).Unix(),
 		"jti": hex.EncodeToString(jti[:]),
 	})
@@ -183,6 +193,10 @@ func (g *assertionGrant) sign(key *ecdsa.PrivateKey) (string, error) {
 // username and an app password as the password.
 type passwordGrant struct {
 	user, passwordFile string
+}
+
+func (g passwordGrant) hint() string {
+	return "check the user, its app password and the client id"
 }
 
 func (g passwordGrant) form() (url.Values, error) {

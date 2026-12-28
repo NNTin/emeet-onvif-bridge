@@ -113,6 +113,7 @@ to (Frigate's pod has no DNS), unless `-advertise-host` sets one.
 | `-frigate-auth` | `EMEET_ONVIF_BRIDGE_FRIGATE_AUTH` | `none`; or `client-assertion` (recommended), `client-credentials`, `basic`, `frigate-login`, `token-file` (below) |
 | `-frigate-token-url`, `-frigate-client-id` | `EMEET_ONVIF_BRIDGE_FRIGATE_TOKEN_URL`, `..._FRIGATE_CLIENT_ID` | `client-assertion`, `client-credentials`: the OAuth2 token endpoint and client id |
 | `-frigate-key-file`, `-frigate-key-id` | `EMEET_ONVIF_BRIDGE_FRIGATE_KEY_FILE`, `..._FRIGATE_KEY_ID` | `client-assertion`: the P-256 private key (PEM) and its kid (default: the RFC 7638 thumbprint) |
+| `-frigate-scope` | `EMEET_ONVIF_BRIDGE_FRIGATE_SCOPE` | `client-assertion`, `client-credentials`: the token request's scope, default `openid profile` (empty: none) |
 | `-frigate-jwt-issuer`, `-frigate-jwt-subject`, `-frigate-jwt-audience` | `EMEET_ONVIF_BRIDGE_FRIGATE_JWT_ISSUER`, `..._SUBJECT`, `..._AUDIENCE` | `client-assertion`: the assertion's `iss`, `sub` (default: the client id) and `aud` (default: the token URL) |
 | `-frigate-user`, `-frigate-password-file` | `EMEET_ONVIF_BRIDGE_FRIGATE_USER`, `..._FRIGATE_PASSWORD_FILE` | the account and its password or app password |
 | `-frigate-token-file` | `EMEET_ONVIF_BRIDGE_FRIGATE_TOKEN_FILE` | `token-file`: a bearer token rotated by another process, re-read before every request |
@@ -253,12 +254,17 @@ bridge a viewer account of its own. `-frigate-auth` selects how:
   the provider trusts its public key, which
   `emeet-onvif-bridge jwk [-kid KID] KEY-FILE` prints as a JWK (with the
   kid; no private part). For each access token the bridge signs a client
-  assertion (RFC 7523, ES256: `iss`, `sub`, `aud`, `iat`, `exp` three
-  minutes later, a random `jti`; header `kid`) and posts the
-  client-credentials grant to `-frigate-token-url` with `client_id` =
-  `-frigate-client-id`,
-  `client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bearer`
-  and `client_assertion`. `iss` and `sub` default to the client id, `aud`
+  assertion (RFC 7523, ES256: `iss`, `sub`, `aud`, `iat` one minute in the
+  past, `exp` three minutes ahead, a random `jti`, no `nbf`; header `kid`)
+  and posts the client-credentials grant to `-frigate-token-url` with
+  `client_id` = `-frigate-client-id`,
+  `client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bearer`,
+  `client_assertion` and `scope` = `-frigate-scope` (default
+  `openid profile`, so Frigate sees the account's name and groups rather
+  than only its default role; empty sends none). authentik refuses an `iat`
+  in the future, and the Pi has no real-time clock: the backdated `iat`
+  tolerates a clock up to a minute fast. A refused request (HTTP 400) is
+  logged with a hint (clock skew, or a key the provider does not trust). `iss` and `sub` default to the client id, `aud`
   to the token URL; `-frigate-jwt-*` change them to what the provider
   checks. The key file is read for every assertion, so it can be rotated.
   The access token is kept in memory, renewed before it expires (one minute
