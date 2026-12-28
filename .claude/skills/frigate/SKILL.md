@@ -55,5 +55,8 @@ to every site, block all other origins as it does.
 - Do not use the login page of auth.nntin.xyz. Reuse the kept site token: exchanges are limited to 30 a minute.
 - nntin-bot is an administrator in Frigate. Read freely, but move a camera, delete events or restart Frigate only when the
   task asks for it.
-- Frigate's configuration is read-only and saving it fails. Cameras are added in the private repository
-  `NNTin/lair.nntin.xyz`, see `docs/frigate/deployment.md` there.
+- Cameras and settings are changed in Frigate itself (Settings > Camera management, or `PUT /api/config/set`), only when the
+  task asks for it. Frigate reaches a camera only by IP address in the home network, on port 554 or 8554 (RTSP) and 80, 8000
+  or 8080 (ONVIF, snapshots). Other ports need a change in the private repository `NNTin/lair.nntin.xyz`, see
+  `docs/frigate/deployment.md` there.
+- `/api/config/raw`, `/api/logs/nginx` and Frigate's configuration editor can show camera passwords: never print or post them.
