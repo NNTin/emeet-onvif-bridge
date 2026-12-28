@@ -156,6 +156,31 @@ func TestPactStatus(t *testing.T) {
 	}))
 }
 
+// The ONVIF PTZ guard reads the status before every move and refuses PTZ
+// when the camera is not online and controllable.
+func TestPactStatusOffline(t *testing.T) {
+	p := newPact(t)
+	p.AddInteraction().
+		Given(stateOffline).
+		UponReceiving("a request for the daemon status while the camera is offline").
+		WithRequest("GET", "/api/status").
+		WillRespondWith(200, jsonResponse(statusBody(ModePrivacy, false)))
+	expect(t, p.ExecuteTest(t, func(cfg consumer.MockServerConfig) error {
+		c, err := clientFor(cfg)
+		if err != nil {
+			return err
+		}
+		s, err := c.Status(context.Background())
+		if err != nil {
+			return err
+		}
+		if s.Online || s.Controllable {
+			return fmt.Errorf("status = %+v, want offline", s)
+		}
+		return nil
+	}))
+}
+
 func TestPactHealth(t *testing.T) {
 	p := newPact(t)
 	p.AddInteraction().

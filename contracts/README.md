@@ -7,6 +7,7 @@ bridge sends and reads.
 | Path | What it is |
 | --- | --- |
 | `provider/emeet-pixyd.openapi.json` | The provider's OpenAPI description, pinned at the emeet-pixyd build the bridge is tested with: commit `d54624438da6e3056922472a6f81033509003f3e` of [NNTin/emeet-pixyd](https://github.com/NNTin/emeet-pixyd) (`website/public/openapi.json`, `info.version` is `dev` in the repository and the commit SHA on a nix build). The pixyd client in `internal/pixyd/pixydapi` is generated from it. |
+| `provider/emeet-pixyd.rev` | The same commit, read by CI and `scripts/verify-real-pixyd.sh` to build the real daemon. |
 | `pacts/emeet-onvif-bridge-emeet-pixyd.json` | The consumer pact (Pact specification v3), written by the consumer tests in `internal/pixyd/pact_test.go`. Do not edit it by hand. |
 
 ## How it is checked
@@ -32,11 +33,23 @@ bridge sends and reads.
    CI runs it against the pinned spec on every change, and a scheduled
    workflow runs it daily against the latest spec of NNTin/emeet-pixyd and
    LarsArtmann/emeet-pixyd.
-4. At startup, and with `emeet-onvif-bridge check`, the bridge fetches the
+4. `scripts/verify-real-pixyd.sh [SRC]` builds a real emeet-pixyd (by
+   default NNTin/emeet-pixyd at the pinned commit, otherwise the checkout
+   SRC) like its release (`CGO_ENABLED=0`, `-trimpath`,
+   `-X main.buildVersion`) and runs `internal/realpixyd`: the daemon is
+   started on loopback with a temporary state directory and the update check
+   off, on a machine without a camera, and the pact-go provider verifier
+   replays the interactions whose provider state that daemon really is in
+   (see below). Nothing is faked in the daemon; the state handler only checks
+   that `/api/status` reports the camera offline, and the test refuses to run
+   when a camera is connected. CI runs it in its own job against the pinned
+   commit, and the scheduled workflow against NNTin and LarsArtmann master.
+   emeet-pixyd has no simulator mode and is used as it is, so the interactions
+   that need a connected camera are verified against fake-pixyd only.
+5. At startup, and with `emeet-onvif-bridge check`, the bridge fetches the
    running daemon's `/openapi.json` and reports required operations it lacks.
 
-There is no Pact broker. Verifying the pact against a running emeet-pixyd
-build without a camera is planned (issue #17, steps 2 and 3).
+There is no Pact broker.
 
 ### Provider states
 
@@ -47,7 +60,26 @@ build without a camera is planned (issue #17, steps 2 and 3).
 | the camera is online and a preset named door exists | reset, then preset `door` at pan -40, tilt 5, zoom 120 |
 | the camera is online and no preset named xyz exists | reset |
 
-A consumer test with a new state needs a matching entry in `providerStates`.
+A consumer test with a new state needs a matching entry in `providerStates`,
+and an entry in `verifiedStates` or `skippedStates` in
+`internal/realpixyd` (the test fails on a state in neither).
+
+### Real emeet-pixyd build versus fake-pixyd
+
+Without a camera, emeet-pixyd reports the camera offline (`online: false`,
+`camera: privacy`, health 503) and answers position reads, moves, center and
+preset saves with `device.not_found` (503). Only the state "the camera is
+offline" is therefore reachable on a real build in CI.
+
+| Interactions | Real build | fake-pixyd |
+| --- | --- | --- |
+| the camera is offline: health probe (503), daemon status (`online: false`), pan move (503 `device.not_found`) | verified | verified |
+| the camera is online and idle: health, status, position, center, absolute pan, tilt and zoom | skipped: need a connected camera | verified |
+| the camera is online and a preset named door exists: list, save, load, delete | skipped: a preset cannot be saved without a camera, and the state says online | verified |
+| the camera is online and no preset named xyz exists: load xyz (404) | skipped: the state says online; pixyd without a camera is offline | verified |
+
+The skipped interactions are listed by name as skipped subtests in the test
+output (`go test -v`).
 
 ### Outside the pact
 
@@ -72,7 +104,8 @@ go generate ./...
 scripts/verify-contract.sh
 ```
 
-and update the commit above.
+and update the commit above and in `provider/emeet-pixyd.rev`, then run
+`scripts/verify-real-pixyd.sh`.
 
 ## Known provider spec quirks
 
