@@ -32,11 +32,11 @@ const (
 	// source is its frame endpoint for the RTSP stream.
 	DefaultGo2RTCAPI = "http://127.0.0.1:1984"
 
-	// Motor speed estimates (degrees or zoom percent per second) until
-	// measured on hardware.
-	DefaultPanSpeed  = 60
-	DefaultTiltSpeed = 45
-	DefaultZoomSpeed = 20
+	// Motor speeds (degrees or zoom percent per second), measured on a
+	// wired PIXY; see docs/hardware.md.
+	DefaultPanSpeed  = 50
+	DefaultTiltSpeed = 50
+	DefaultZoomSpeed = 100
 )
 
 // CredentialName is the file the password is read from in systemd's
