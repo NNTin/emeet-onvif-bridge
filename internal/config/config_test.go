@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -199,5 +200,23 @@ func TestFrigateClientAssertion(t *testing.T) {
 	if _, err := Parse("t", []string{"-frigate-url", "https://frigate.example", "-frigate-auth", "client-assertion",
 		"-frigate-token-url", "https://auth.example/t/", "-frigate-client-id", "c"}, env(nil), io.Discard); err == nil {
 		t.Error("client-assertion without a key file accepted")
+	}
+}
+
+// Credentials configured as before -frigate-auth existed fail instead of
+// being ignored (which would keep the camera in privacy).
+func TestFrigateCredentialsNeedMode(t *testing.T) {
+	for _, args := range [][]string{
+		{"-frigate-token-file", "/run/credentials/x/frigate-token"},
+		{"-frigate-user", "u", "-frigate-password-file", "/run/credentials/x/frigate-password"},
+		{"-frigate-key-file", "/run/credentials/x/frigate-key"},
+	} {
+		_, err := Parse("t", append([]string{"-frigate-url", "https://frigate.example"}, args...), env(nil), io.Discard)
+		if err == nil || !strings.Contains(err.Error(), "auth mode") {
+			t.Errorf("%v: err = %v", args, err)
+		}
+	}
+	if _, err := Parse("t", []string{"-frigate-url", "https://frigate.example"}, env(nil), io.Discard); err != nil {
+		t.Errorf("no credentials, mode none: %v", err)
 	}
 }

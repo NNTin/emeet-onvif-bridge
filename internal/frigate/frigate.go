@@ -159,6 +159,13 @@ func newAuthorizer(a Auth, c *Client) (authorizer, error) {
 	}
 	switch a.Mode {
 	case "", AuthNone:
+		// Credentials without a mode are a configuration mistake (before
+		// the mode setting, a token file or user chose the mode): sending
+		// nothing would keep the camera in privacy for good.
+		if a.TokenFile != "" || a.User != "" || a.PasswordFile != "" || a.TokenURL != "" || a.ClientID != "" ||
+			a.KeyFile != "" || a.KeyID != "" || a.Claims != (Claims{}) {
+			return nil, fmt.Errorf("frigate credentials are set but the auth mode is %s: choose one of %s", AuthNone, strings.Join(Modes[1:], ", "))
+		}
 		return noAuth{}, nil
 	case AuthTokenFile:
 		if a.TokenFile == "" {

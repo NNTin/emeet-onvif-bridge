@@ -514,6 +514,24 @@ in
         message = "services.emeet-onvif-bridge.passwordFile must be an absolute path outside the Nix store.";
       }
       {
+        # Before frigate.auth existed, tokenFile or user chose the mode.
+        assertion =
+          cfg.frigate.auth != "none"
+          || lib.all (v: v == null) [
+            cfg.frigate.tokenFile
+            cfg.frigate.user
+            cfg.frigate.passwordFile
+            cfg.frigate.tokenUrl
+            cfg.frigate.clientId
+            cfg.frigate.keyFile
+            cfg.frigate.keyId
+            cfg.frigate.jwtIssuer
+            cfg.frigate.jwtSubject
+            cfg.frigate.jwtAudience
+          ];
+        message = "services.emeet-onvif-bridge.frigate: credentials are set but frigate.auth is \"none\"; set frigate.auth (e.g. client-assertion, token-file, frigate-login).";
+      }
+      {
         assertion = cfg.frigate.auth != "token-file" || cfg.frigate.tokenFile != null;
         message = "services.emeet-onvif-bridge.frigate.auth = token-file needs frigate.tokenFile.";
       }

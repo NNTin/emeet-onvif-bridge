@@ -166,6 +166,11 @@ func TestNewValidates(t *testing.T) {
 		"basic without user":         {"http://x", "pixy", Auth{Mode: AuthBasic, PasswordFile: "/p"}},
 		"client-credentials no id":   {"http://x", "pixy", Auth{Mode: AuthClientCredentials, User: "u", PasswordFile: "/p", TokenURL: "https://auth.example/token/"}},
 		"client-credentials bad url": {"http://x", "pixy", Auth{Mode: AuthClientCredentials, User: "u", PasswordFile: "/p", ClientID: "c", TokenURL: "auth.example"}},
+		// As configured before the mode setting (#24): not silently ignored.
+		"token file, no mode":    {"http://x", "pixy", Auth{TokenFile: "/t"}},
+		"user, mode none":        {"http://x", "pixy", Auth{Mode: AuthNone, User: "u", PasswordFile: "/p"}},
+		"key file, no mode":      {"http://x", "pixy", Auth{KeyFile: "/k"}},
+		"audience only, no mode": {"http://x", "pixy", Auth{Claims: Claims{Audience: "a"}}},
 	} {
 		if _, err := New(tc.url, tc.camera, tc.auth, nil); err == nil {
 			t.Errorf("%s: accepted", name)
