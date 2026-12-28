@@ -17,16 +17,17 @@ import (
 
 // Daemon is a fake emeet-pixyd.
 type Daemon struct {
-	mu      sync.Mutex
-	mode    string // idle, tracking, privacy
-	online  bool
-	gesture bool // hand-gesture control on
-	pos     position
-	presets map[string]position
-	spec    []byte
-	moves   []string
-	modes   []string // mode commands received: "privacy", "idle"
-	onMove  func()
+	mu       sync.Mutex
+	mode     string // idle, tracking, privacy
+	online   bool
+	gesture  bool // hand-gesture control on
+	pos      position
+	presets  map[string]position
+	spec     []byte
+	moves    []string
+	modes    []string // mode commands received: "privacy", "idle"
+	gestures []string // gesture commands received: "gesture-on", "gesture-off"
+	onMove   func()
 
 	streaming   bool // one stream client at a time
 	otherReader bool // the slot is held by a client outside the fake (provider state)
@@ -62,7 +63,7 @@ func (d *Daemon) reset() {
 	d.otherReader = false
 	d.pos = position{Zoom: 100}
 	d.presets = map[string]position{}
-	d.moves, d.modes, d.onMove = nil, nil, nil
+	d.moves, d.modes, d.gestures, d.onMove = nil, nil, nil, nil
 }
 
 // providerStates sets up the provider states named in the consumer pact
@@ -137,6 +138,13 @@ func (d *Daemon) SetGesture(on bool) {
 	d.gesture = on
 }
 
+// Gesture reports whether hand-gesture control is on.
+func (d *Daemon) Gesture() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.gesture
+}
+
 // SetGestureLocked switches gesture control from an OnMove hook, which runs
 // with the daemon's lock held.
 func (d *Daemon) SetGestureLocked(on bool) { d.gesture = on }
@@ -167,6 +175,14 @@ func (d *Daemon) ModeCommands() []string {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return append([]string(nil), d.modes...)
+}
+
+// GestureCommands returns the gesture-on and gesture-off commands received,
+// in order.
+func (d *Daemon) GestureCommands() []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return append([]string(nil), d.gestures...)
 }
 
 // Moves returns the move commands received, e.g. "pan 20".
@@ -246,7 +262,7 @@ func (d *Daemon) mux() *http.ServeMux {
 	m.HandleFunc("GET /fake/state", func(w http.ResponseWriter, _ *http.Request) {
 		d.mu.Lock()
 		defer d.mu.Unlock()
-		writeJSON(w, 200, map[string]any{"mode": d.mode, "online": d.online, "gesture": d.gesture, "ptz": d.pos, "moves": append([]string{}, d.moves...), "modes": append([]string{}, d.modes...)})
+		writeJSON(w, 200, map[string]any{"mode": d.mode, "online": d.online, "gesture": d.gesture, "ptz": d.pos, "moves": append([]string{}, d.moves...), "modes": append([]string{}, d.modes...), "gestures": append([]string{}, d.gestures...)})
 	})
 	m.HandleFunc("GET /api/status", func(w http.ResponseWriter, _ *http.Request) {
 		d.mu.Lock()
@@ -317,6 +333,27 @@ func (d *Daemon) mux() *http.ServeMux {
 			d.mode = cmd.mode
 			d.modes = append(d.modes, cmd.mode)
 			d.action(w, "camera: "+cmd.mode, false)
+		})
+	}
+	for _, cmd := range []struct {
+		path string
+		on   bool
+	}{{"gesture-on", true}, {"gesture-off", false}} {
+		// Like emeet-pixyd: the camera mode is not checked.
+		m.HandleFunc("POST /api/"+cmd.path, func(w http.ResponseWriter, _ *http.Request) {
+			d.mu.Lock()
+			defer d.mu.Unlock()
+			if !d.online {
+				problem(w, 503, "device.not_found", fmt.Sprintf("%s enable=%v: device not found", cmd.path, cmd.on))
+				return
+			}
+			d.gesture = cmd.on
+			d.gestures = append(d.gestures, cmd.path)
+			msg := "gesture control disabled"
+			if cmd.on {
+				msg = "gesture control enabled"
+			}
+			d.action(w, msg, false)
 		})
 	}
 	m.HandleFunc("POST /api/center", func(w http.ResponseWriter, _ *http.Request) {

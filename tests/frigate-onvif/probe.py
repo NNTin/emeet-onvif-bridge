@@ -21,13 +21,16 @@ library does for encrypt=True. The bridge refuses PasswordText, which the
 probe checks too.
 
 With --pixyd URL (a fake-pixyd), the moves are checked on the fake camera,
-and PTZ is checked to be refused in privacy mode.
+and PTZ is checked to be refused in privacy mode. With --gesture-presets
+(the bridge runs with -gesture-presets), Frigate's preset map is checked to
+hold gesture-on and gesture-off, and GotoPreset on them to switch the fake
+camera's gesture control (gesture-on refused in privacy mode).
 
 Every scenario runs twice: with the library's default lenient zeep settings
 (as in Frigate) and with strict=True, which fails on responses that do not
 match the ONVIF schemas.
 
-Usage: probe.py HOST PORT USER PASSWORD [--pixyd URL] [--no-ptz]
+Usage: probe.py HOST PORT USER PASSWORD [--pixyd URL] [--gesture-presets] [--no-ptz]
 """
 
 import argparse
@@ -278,6 +281,9 @@ async def frigate_ptz(args, label):
         check(fake(args, "/fake/state")["ptz"]["zoom"] == 125, f"{label}: GotoPreset restored zoom 125")
         await frigate.ptz.RemovePreset({"ProfileToken": frigate.move_request.ProfileToken, "PresetToken": name})
 
+        if args.gesture_presets:
+            await gesture_presets(args, label, frigate)
+
         # Privacy mode: moves are refused, reading still works.
         fake(args, "/fake/mode/privacy", "POST")
         try:
@@ -299,6 +305,37 @@ async def frigate_ptz(args, label):
             fake(args, "/fake/mode/idle", "POST")
     finally:
         await frigate.close()
+
+
+async def gesture_presets(args, label, frigate):
+    """The gesture pseudo-presets, as Frigate's preset menu uses them."""
+    check("gesture-on" in frigate.presets and "gesture-off" in frigate.presets,
+          f"{label}: gesture presets in Frigate's preset map {sorted(frigate.presets)}")
+    moves = fake(args, "/fake/state")["moves"]
+    await frigate.goto_preset("gesture-on")
+    check(fake(args, "/fake/state")["gesture"] is True, f"{label}: gesture-on switched gesture control on")
+    try:
+        await frigate.move({"PanTilt": {"x": 0.5, "y": 0}})
+        check(False, f"{label}: ContinuousMove refused while gesture control is on")
+    except Fault as e:
+        check("gesture" in str(e), f"{label}: ContinuousMove refused while gesture control is on ({e})")
+    await frigate.stop()
+    await frigate.goto_preset("gesture-off")
+    state = fake(args, "/fake/state")
+    check(state["gesture"] is False, f"{label}: gesture-off switched gesture control off")
+    check(state["moves"] == moves, f"{label}: the gesture presets moved nothing")
+
+    fake(args, "/fake/mode/privacy", "POST")
+    try:
+        try:
+            await frigate.goto_preset("gesture-on")
+            check(False, f"{label}: gesture-on refused in privacy mode")
+        except Fault as e:
+            check("privacy" in str(e), f"{label}: gesture-on refused in privacy mode ({e})")
+        check(fake(args, "/fake/state")["gesture"] is False, f"{label}: gesture control stayed off in privacy mode")
+        await frigate.goto_preset("gesture-off")
+    finally:
+        fake(args, "/fake/mode/idle", "POST")
 
 
 async def wizard_probe(args, label):
@@ -413,6 +450,8 @@ async def main():
     parser.add_argument("password")
     parser.add_argument("--pixyd", help="fake-pixyd base URL, to check moves on the fake camera")
     parser.add_argument("--no-ptz", action="store_true", help="expect no PTZ service")
+    parser.add_argument("--gesture-presets", action="store_true",
+                        help="the bridge runs with -gesture-presets; check them (needs --pixyd)")
     args = parser.parse_args()
 
     for strict in (False, True):

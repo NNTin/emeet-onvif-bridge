@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/NNTin/emeet-onvif-bridge/internal/onvif/soap"
@@ -39,16 +40,22 @@ type Camera interface {
 	SavePreset(ctx context.Context, name string) (pixyd.MoveResult, error)
 	LoadPreset(ctx context.Context, name string) (pixyd.MoveResult, error)
 	DeletePreset(ctx context.Context, name string) (pixyd.MoveResult, error)
+	EnableGesture(ctx context.Context) (pixyd.MoveResult, error)
+	DisableGesture(ctx context.Context) (pixyd.MoveResult, error)
 }
 
 type ptzService struct {
-	srv   *Server
-	cam   Camera
-	mover *mover
+	srv     *Server
+	cam     Camera
+	mover   *mover
+	gesture GesturePresets
+	// shadowed records pixyd presets hidden by a gesture preset of the
+	// same name, so that the warning is logged once per name.
+	shadowed sync.Map
 }
 
 func (s *Server) registerPTZ(cam Camera) {
-	p := &ptzService{srv: s, cam: cam}
+	p := &ptzService{srv: s, cam: cam, gesture: s.opts.GesturePresets}
 	p.mover = newMover(cam, s.opts.PTZ, s.log, s.now, p.guard)
 	s.ptz = p
 	s.services = append(s.services, service{
@@ -598,7 +605,14 @@ func (p *ptzService) getPresets(c *call) (soap.Node, error) {
 	}
 	resp := soap.El("tptz:GetPresetsResponse")
 	for _, pr := range presets {
+		if p.gesture.is(pr.Name) {
+			p.warnShadowed(pr.Name)
+			continue
+		}
 		resp = resp.Add(presetNode(pr))
+	}
+	for _, name := range p.gesture.names() {
+		resp = resp.Add(gesturePresetNode(name))
 	}
 	return resp, nil
 }
@@ -630,6 +644,14 @@ func (p *ptzService) setPreset(c *call) (soap.Node, error) {
 		exists[pr.Name] = true
 	}
 	token, name := strings.TrimSpace(req.PresetToken), strings.TrimSpace(req.PresetName)
+	for _, n := range []string{token, name} {
+		if p.gesture.is(n) {
+			return soap.Node{}, errGesturePreset(n, "saved")
+		}
+	}
+	for _, n := range p.gesture.names() {
+		exists[n] = true // a generated name must not be a gesture preset
+	}
 	switch {
 	case token != "":
 		// Overwrite an existing preset; a name, if given, must be the same.
@@ -690,6 +712,10 @@ func (p *ptzService) gotoPreset(c *call) (soap.Node, error) {
 	}
 	ctx, cancel := context.WithTimeout(c.ctx, 10*time.Second)
 	defer cancel()
+	if p.gesture.is(token) {
+		// A switch, not a move: the PTZ guard does not apply.
+		return p.switchGesture(ctx, token == p.gesture.On)
+	}
 	if err := p.guard(ctx); err != nil {
 		return soap.Node{}, err
 	}
@@ -731,6 +757,9 @@ func (p *ptzService) removePreset(c *call) (soap.Node, error) {
 	token, err := p.presetToken(c)
 	if err != nil {
 		return soap.Node{}, err
+	}
+	if p.gesture.is(token) {
+		return soap.Node{}, errGesturePreset(token, "removed")
 	}
 	ctx, cancel := context.WithTimeout(c.ctx, 5*time.Second)
 	defer cancel()

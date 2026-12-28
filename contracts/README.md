@@ -74,7 +74,7 @@ and an entry in `verifiedStates` or `skippedStates` in
 
 Without a camera, emeet-pixyd reports the camera offline (`online: false`,
 `camera: privacy`, health 503), answers position reads, moves, center,
-preset saves and the privacy and idle commands with `device.not_found` (503;
+preset saves, the privacy and idle commands and gesture-on and gesture-off with `device.not_found` (503;
 the mode intent does not change) and the live view with
 `stream.no_device` (503; the stream checks the device before privacy). Only
 the state "the camera is offline" is therefore reachable on a real build in
@@ -82,8 +82,8 @@ CI.
 
 | Interactions | Real build | fake-pixyd |
 | --- | --- | --- |
-| the camera is offline: health probe (503), daemon status (`online: false`), pan move, privacy and idle (503 `device.not_found`), live view (503 `stream.no_device`) | verified | verified |
-| the camera is online and idle: health, status, position, center, absolute pan, tilt and zoom, privacy on, live view (200 `multipart/x-mixed-replace`) | skipped: need a connected camera | verified |
+| the camera is offline: health probe (503), daemon status (`online: false`), pan move, privacy and idle, gesture on and off (503 `device.not_found`), live view (503 `stream.no_device`) | verified | verified |
+| the camera is online and idle: health, status, position, center, absolute pan, tilt and zoom, privacy on, gesture on and off, live view (200 `multipart/x-mixed-replace`) | skipped: need a connected camera | verified |
 | the camera is online and in privacy mode: idle (leave privacy), live view (503 `stream.privacy`) | skipped: without a camera the mode write fails and the stream answers `stream.no_device` first | verified |
 | the camera is online and another client is streaming: live view (503 `stream.in_use`) | skipped: without a camera no stream holds the slot | verified |
 | the camera is online and a preset named door exists: list, save, load, delete | skipped: a preset cannot be saved without a camera, and the state says online | verified |
@@ -101,6 +101,15 @@ Frigate's camera switch decides privacy: off covers the lens with
 which case the bridge tries again later. `togglePrivacy` and `startTracking`
 are not used: a toggle cannot be retried safely, and tracking would move the
 head.
+
+### Gesture control on and off
+
+With `-gesture-presets`, two pseudo-presets switch hand-gesture control:
+`POST /api/gesture-on` (`enableGesture`) and `POST /api/gesture-off`
+(`disableGesture`). Both answer an `Action` whose status carries `gesture`,
+or 503 `device.not_found` without a camera. pixyd does not check the camera
+mode for them; the bridge refuses gesture-on in privacy mode (see the
+README). `toggleGesture` is not used: a toggle cannot be retried safely.
 
 ### The live view
 

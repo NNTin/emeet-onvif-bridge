@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/NNTin/emeet-onvif-bridge/internal/frigate"
+	"github.com/NNTin/emeet-onvif-bridge/internal/pixyd"
 )
 
 // EnvPrefix prefixes every environment variable the bridge reads.
@@ -91,6 +92,12 @@ type Config struct {
 	VideoWidth     int
 	VideoHeight    int
 	VideoFrameRate int
+
+	// GesturePresets adds the pseudo-presets GestureOnPreset and
+	// GestureOffPreset, which switch hand-gesture control (onvif.GesturePresets).
+	GesturePresets   bool
+	GestureOnPreset  string
+	GestureOffPreset string
 
 	// PanSpeed and TiltSpeed (degrees per second) and ZoomSpeed (zoom
 	// percent per second) are the camera's motor speeds. A continuous move
@@ -165,6 +172,16 @@ func Parse(name string, args []string, getenv func(string) string, output io.Wri
 	float := func(p *float64, flagName, key string, def float64, usage string) {
 		fs.Float64Var(p, flagName, envFloat(key, def), usage+" (env "+EnvPrefix+key+")")
 	}
+	boolean := func(p *bool, flagName, key string, def bool, usage string) {
+		b := def
+		if v := getenv(EnvPrefix + key); v != "" {
+			var err error
+			if b, err = strconv.ParseBool(v); err != nil && envErr == nil {
+				envErr = fmt.Errorf("%s%s=%q: not a boolean", EnvPrefix, key, v)
+			}
+		}
+		fs.BoolVar(p, flagName, b, usage+" (env "+EnvPrefix+key+")")
+	}
 	dur := func(p *time.Duration, flagName, key string, def time.Duration, usage string) {
 		d := def
 		if v := getenv(EnvPrefix + key); v != "" {
@@ -192,6 +209,10 @@ func Parse(name string, args []string, getenv func(string) string, output io.Wri
 		"URL of one JPEG frame for snapshots, or off (default: go2rtc's frame endpoint "+DefaultGo2RTCAPI+"/api/frame.jpeg?src=RTSP_PATH)")
 	num(&c.VideoWidth, "video-width", "VIDEO_WIDTH", 640, "stream width reported in the media profile")
 	num(&c.VideoHeight, "video-height", "VIDEO_HEIGHT", 360, "stream height reported in the media profile")
+	boolean(&c.GesturePresets, "gesture-presets", "GESTURE_PRESETS", false,
+		"list two pseudo-presets that switch the camera's hand-gesture control on and off (for Frigate's preset menu)")
+	str(&c.GestureOnPreset, "gesture-on-preset", "GESTURE_ON_PRESET", "gesture-on", "-gesture-presets: name of the preset that switches gesture control on")
+	str(&c.GestureOffPreset, "gesture-off-preset", "GESTURE_OFF_PRESET", "gesture-off", "-gesture-presets: name of the preset that switches gesture control off")
 	num(&c.VideoFrameRate, "video-frame-rate", "VIDEO_FRAME_RATE", 20, "frame rate reported in the media profile (emeet-pixyd delivers about 20 new pictures/s)")
 	float(&c.PanSpeed, "pan-speed", "PAN_SPEED", DefaultPanSpeed, "pan motor speed in degrees per second")
 	float(&c.TiltSpeed, "tilt-speed", "TILT_SPEED", DefaultTiltSpeed, "tilt motor speed in degrees per second")
@@ -260,6 +281,16 @@ func Parse(name string, args []string, getenv func(string) string, output io.Wri
 	}
 	if c.VideoWidth <= 0 || c.VideoHeight <= 0 || c.VideoFrameRate <= 0 {
 		return Config{}, errors.New("-video-width, -video-height and -video-frame-rate must be positive")
+	}
+	if c.GesturePresets {
+		for _, p := range []struct{ flag, name string }{{"-gesture-on-preset", c.GestureOnPreset}, {"-gesture-off-preset", c.GestureOffPreset}} {
+			if err := pixyd.ValidPresetName(p.name); err != nil {
+				return Config{}, fmt.Errorf("%s %q: %w", p.flag, p.name, err)
+			}
+		}
+		if c.GestureOnPreset == c.GestureOffPreset {
+			return Config{}, errors.New("-gesture-on-preset and -gesture-off-preset must differ")
+		}
 	}
 	c.RTSPPath = strings.Trim(c.RTSPPath, "/")
 	if c.RTSPPath == "" {

@@ -107,3 +107,21 @@ Frames average 11.2 KB at 640x360.
 - **Several readers:** with go2rtc reading and a second reader attached, a
   single pixyd ffmpeg served both. Frigate stayed at 5 fps and go2rtc's input
   kept flowing, so a second reader no longer takes Frigate's stream.
+
+## Gesture control and privacy
+
+The optional gesture presets (`-gesture-presets`) switch the camera's
+hand-gesture control through emeet-pixyd's `gesture-on` and `gesture-off`.
+At the pinned emeet-pixyd revision these only write the HID gesture flag:
+pixyd does not check the camera mode, and neither its source nor its docs
+say what the firmware's gestures do while the lens is covered (whether a
+palm gesture can start tracking or leave privacy). pixyd's own TODO #368
+also doubts that the gesture write reaches the hardware on every camera.
+
+So the bridge treats it as unsafe: `gesture-on` is refused unless pixyd
+reports the camera online and out of privacy mode, while `gesture-off` is
+always allowed. Gesture control switched on before privacy (in pixyd's UI,
+or before Frigate switched the camera off) stays on; choose `gesture-off`
+then. While gesture control is on, every PTZ move is refused. Not yet
+measured on the camera: what a gesture does in privacy mode, and whether
+the switch takes effect at once.

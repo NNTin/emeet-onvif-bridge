@@ -20,7 +20,8 @@ func (o Operation) String() string { return o.Method + " " + o.Path }
 
 // RequiredOperations are the emeet-pixyd operations the deployment depends
 // on: the ones the bridge calls (including privacy on and off, which follow
-// Frigate's camera switch), and GET /api/stream, which go2rtc reads the
+// Frigate's camera switch, and gesture control on and off, which the
+// optional gesture presets switch), and GET /api/stream, which go2rtc reads the
 // live view from (see OpenStream). The consumer contract tests cover each of
 // them, and Compatibility checks a running daemon's /openapi.json for them.
 var RequiredOperations = []Operation{
@@ -38,6 +39,8 @@ var RequiredOperations = []Operation{
 	{http.MethodGet, "/api/stream"},
 	{http.MethodPost, "/api/privacy"},
 	{http.MethodPost, "/api/idle"},
+	{http.MethodPost, "/api/gesture-on"},
+	{http.MethodPost, "/api/gesture-off"},
 }
 
 // CompatibilityReport is the result of checking a daemon's API description.

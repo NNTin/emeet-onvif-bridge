@@ -29,7 +29,7 @@ chmod 600 "$tmp/password"
 "$tmp/fake-pixyd" -listen "127.0.0.1:$pixyd_port" -spec "$root/contracts/provider/emeet-pixyd.openapi.json" >"$tmp/fake-pixyd.log" 2>&1 &
 pids="$pids $!"
 "$tmp/bridge" run -listen "127.0.0.1:$onvif_port" -pixyd-url "http://127.0.0.1:$pixyd_port" \
-	-username "$user" -password-file "$tmp/password" -log-level debug \
+	-username "$user" -password-file "$tmp/password" -log-level debug -gesture-presets \
 	-snapshot-source "http://127.0.0.1:$pixyd_port/api/snapshot" >"$tmp/bridge.log" 2>&1 &
 pids="$pids $!"
 
@@ -48,10 +48,10 @@ status=0
 if command -v uv >/dev/null 2>&1; then
 	uv run --quiet --no-project --with 'onvif-zeep-async==4.0.*' \
 		python "$root/tests/frigate-onvif/probe.py" 127.0.0.1 "$onvif_port" "$user" "$password" \
-		--pixyd "http://127.0.0.1:$pixyd_port" "$@" || status=$?
+		--pixyd "http://127.0.0.1:$pixyd_port" --gesture-presets "$@" || status=$?
 else
 	python3 "$root/tests/frigate-onvif/probe.py" 127.0.0.1 "$onvif_port" "$user" "$password" \
-		--pixyd "http://127.0.0.1:$pixyd_port" "$@" || status=$?
+		--pixyd "http://127.0.0.1:$pixyd_port" --gesture-presets "$@" || status=$?
 fi
 if [ $status -ne 0 ]; then
 	echo "--- bridge log ---" >&2

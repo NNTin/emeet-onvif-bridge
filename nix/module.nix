@@ -134,6 +134,13 @@ let
     "-video-frame-rate"
     (toString cfg.video.frameRate)
   ]
+  ++ optionals cfg.gesturePresets.enable [
+    "-gesture-presets"
+    "-gesture-on-preset"
+    cfg.gesturePresets.on
+    "-gesture-off-preset"
+    cfg.gesturePresets.off
+  ]
   ++ optionals (cfg.advertiseHost != null) [
     "-advertise-host"
     cfg.advertiseHost
@@ -369,6 +376,31 @@ in
       };
     };
 
+    gesturePresets = {
+      enable = mkOption {
+        type = types.bool;
+        default = false;
+        description = ''
+          List two pseudo-presets in ONVIF that switch the camera's
+          hand-gesture control on and off, so that Frigate's preset menu can
+          switch it. Going to them calls emeet-pixyd's gesture-on or
+          gesture-off instead of moving; they cannot be saved or removed.
+          gesture-on is refused in privacy mode. Frigate reads the presets
+          when it starts: restart Frigate after enabling this.
+        '';
+      };
+      on = mkOption {
+        type = types.str;
+        default = "gesture-on";
+        description = "Name (and token) of the preset that switches gesture control on.";
+      };
+      off = mkOption {
+        type = types.str;
+        default = "gesture-off";
+        description = "Name (and token) of the preset that switches gesture control off.";
+      };
+    };
+
     ptz.speeds = {
       pan = mkOption {
         type = types.nullOr types.number;
@@ -548,6 +580,10 @@ in
             cfg.frigate.jwtAudience
           ];
         message = "services.emeet-onvif-bridge.frigate: credentials are set but frigate.auth is \"none\"; set frigate.auth (e.g. client-assertion, token-file, frigate-login).";
+      }
+      {
+        assertion = !cfg.gesturePresets.enable || cfg.gesturePresets.on != cfg.gesturePresets.off;
+        message = "services.emeet-onvif-bridge.gesturePresets.on and .off must differ.";
       }
       {
         assertion = cfg.frigate.auth != "token-file" || cfg.frigate.tokenFile != null;

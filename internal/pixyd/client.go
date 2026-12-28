@@ -3,7 +3,8 @@
 // It wraps the client generated from the pinned provider contract
 // (package pixydapi) with the small, typed surface the bridge needs: daemon
 // status, the camera position, absolute moves, presets, privacy on and off
-// (EnablePrivacy, Idle), and the live-view
+// (EnablePrivacy, Idle), gesture control on and off (EnableGesture,
+// DisableGesture), and the live-view
 // request go2rtc sends (OpenStream). Every request it can send is covered by
 // the consumer contract tests in pact_test.go.
 //
@@ -282,6 +283,28 @@ func (c *Client) EnablePrivacy(ctx context.Context) (MoveResult, error) {
 // device.not_found.
 func (c *Client) Idle(ctx context.Context) (MoveResult, error) {
 	r, err := c.api.StopTrackingWithResponse(ctx)
+	if err != nil {
+		return MoveResult{}, err
+	}
+	return actionResult(r.JSON200, r.HTTPResponse, r.Body)
+}
+
+// EnableGesture lets the camera react to hand gestures (status gesture
+// true). pixyd does not check the camera mode for it; whether it is allowed
+// now is the caller's decision. Without a camera it fails with
+// device.not_found.
+func (c *Client) EnableGesture(ctx context.Context) (MoveResult, error) {
+	r, err := c.api.EnableGestureWithResponse(ctx)
+	if err != nil {
+		return MoveResult{}, err
+	}
+	return actionResult(r.JSON200, r.HTTPResponse, r.Body)
+}
+
+// DisableGesture stops the camera from reacting to hand gestures. Without
+// a camera it fails with device.not_found.
+func (c *Client) DisableGesture(ctx context.Context) (MoveResult, error) {
+	r, err := c.api.DisableGestureWithResponse(ctx)
 	if err != nil {
 		return MoveResult{}, err
 	}

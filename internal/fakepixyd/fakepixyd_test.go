@@ -67,6 +67,15 @@ func TestClientAgainstFake(t *testing.T) {
 	if _, err := c.LoadPreset(ctx, "door"); !pixyd.HasCode(err, "preset.not_found") {
 		t.Fatalf("load deleted: %v", err)
 	}
+	if res, err := c.EnableGesture(ctx); err != nil || !res.Status.Gesture {
+		t.Fatalf("gesture on: %+v, %v", res, err)
+	}
+	if res, err := c.DisableGesture(ctx); err != nil || res.Status.Gesture {
+		t.Fatalf("gesture off: %+v, %v", res, err)
+	}
+	if got := d.GestureCommands(); len(got) != 2 || got[0] != "gesture-on" || got[1] != "gesture-off" {
+		t.Errorf("gesture commands = %v", got)
+	}
 
 	d.SetOnline(false)
 	if h, err := c.Health(ctx); err != nil || h.OK {
@@ -74,6 +83,9 @@ func TestClientAgainstFake(t *testing.T) {
 	}
 	if _, err := c.SetPan(ctx, 0); !pixyd.HasCode(err, "device.not_found") {
 		t.Fatalf("pan offline: %v", err)
+	}
+	if _, err := c.DisableGesture(ctx); !pixyd.HasCode(err, "device.not_found") {
+		t.Fatalf("gesture off offline: %v", err)
 	}
 	if got := d.Moves(); len(got) != 5 {
 		t.Errorf("moves = %v", got)
