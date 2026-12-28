@@ -56,8 +56,16 @@ jobs:
         env:
           CGO_ENABLED: "1"
         run: go test -tags pact -count=1 ./internal/pixyd/
+      # metadata."pact-go".version depends on how pact-go was built ("dev" on
+      # some runners), so it is left out of the comparison.
       - name: Committed pact is up to date
-        run: git diff --exit-code -- contracts/pacts
+        run: |
+          pact=contracts/pacts/emeet-onvif-bridge-emeet-pixyd.json
+          strip='del(.metadata."pact-go")'
+          if ! diff -u <(git show "HEAD:$pact" | jq -S "$strip") <(jq -S "$strip" "$pact"); then
+            echo "The committed pact is out of date: run 'go test -tags pact ./internal/pixyd/' and commit $pact."
+            exit 1
+          fi
       - uses: actions/setup-node@v7
         with:
           node-version: 22
