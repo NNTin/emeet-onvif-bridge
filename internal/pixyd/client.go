@@ -2,15 +2,16 @@
 //
 // It wraps the client generated from the pinned provider contract
 // (package pixydapi) with the small, typed surface the bridge needs: daemon
-// status, the camera position, absolute moves and presets. Every request it
-// can send is covered by the consumer contract tests in pact_test.go.
+// status, the camera position, absolute moves and presets, and the live-view
+// request go2rtc sends (OpenStream). Every request it can send is covered by
+// the consumer contract tests in pact_test.go.
 //
 // Safety: the client enforces only the request-level limits: the device
 // ranges, TiltSafeMin (the firmware's tilt-down privacy trap) and preset-name
 // rules. It does not know whether a move is allowed right now. Refusing PTZ
-// while the daemon reports privacy or tracking mode is the job of the ONVIF
-// PTZ service (internal/onvif/ptz.go), which reads Status before every
-// move.
+// while the daemon reports privacy or tracking mode or gesture control is
+// the job of the ONVIF PTZ service (internal/onvif/ptz.go), which reads
+// Status before every move.
 package pixyd
 
 import (
@@ -75,6 +76,9 @@ type Status struct {
 	Version      string
 	TrackMode    string
 	Degraded     bool
+	// Gesture is true while hand-gesture control is on: a gesture can move
+	// the head without the bridge.
+	Gesture bool
 }
 
 // Health is the daemon's liveness answer.
@@ -351,6 +355,7 @@ func statusFrom(s pixydapi.Status) Status {
 		Version:      s.Version,
 		TrackMode:    string(s.TrackMode),
 		Degraded:     s.Degraded,
+		Gesture:      s.Gesture,
 	}
 }
 

@@ -3,6 +3,7 @@ package onvif
 import (
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -245,13 +246,16 @@ func TestPTZRefusedUnlessIdle(t *testing.T) {
 		"GotoPreset":       `<tptz:GotoPreset>` + profile + `<tptz:PresetToken>door</tptz:PresetToken></tptz:GotoPreset>`,
 		"GotoHomePosition": `<tptz:GotoHomePosition>` + profile + `</tptz:GotoHomePosition>`,
 	}
-	for _, state := range []string{"privacy", "tracking", "offline"} {
+	for _, state := range []string{"privacy", "tracking", "offline", "gesture"} {
 		t.Run(state, func(t *testing.T) {
 			b := newPTZBridge(t)
 			b.call(PTZPath, `<tptz:SetPreset>`+profile+`<tptz:PresetName>door</tptz:PresetName></tptz:SetPreset>`).ok(t)
-			if state == "offline" {
+			switch state {
+			case "offline":
 				b.pixyd.SetOnline(false)
-			} else {
+			case "gesture":
+				b.pixyd.SetGesture(true)
+			default:
 				b.pixyd.SetMode(state)
 			}
 			for name, body := range moves {
@@ -273,14 +277,24 @@ func TestPTZRefusedUnlessIdle(t *testing.T) {
 }
 
 func TestContinuousMoveStopsOnPrivacy(t *testing.T) {
-	for _, mode := range []string{"privacy", "tracking"} {
+	for _, mode := range []string{"privacy", "tracking", "gesture"} {
 		t.Run(mode, func(t *testing.T) {
 			b := newPTZBridge(t)
 			b.call(PTZPath, `<tptz:ContinuousMove>`+profile+`<tptz:Velocity><tt:PanTilt x="0.1" y="0"/></tptz:Velocity></tptz:ContinuousMove>`).ok(t)
 			waitFor(t, "pan moves", func() bool { return len(b.pixyd.Moves()) > 0 })
-			// The camera switches mode during a step: no step may follow.
-			b.pixyd.OnMove(func() { b.pixyd.SetModeLocked(mode) })
-			waitFor(t, "the switch", func() bool { return b.pixyd.Mode() == mode })
+			// The camera switches mode (or gesture control comes on) during
+			// a step: no step may follow.
+			switched := make(chan struct{})
+			var once sync.Once
+			b.pixyd.OnMove(func() {
+				if mode == "gesture" {
+					b.pixyd.SetGestureLocked(true)
+				} else {
+					b.pixyd.SetModeLocked(mode)
+				}
+				once.Do(func() { close(switched) })
+			})
+			<-switched
 			n := len(b.pixyd.Moves())
 			time.Sleep(50 * time.Millisecond) // 10 ticks
 			if m := b.pixyd.Moves(); len(m) != n {
@@ -289,6 +303,32 @@ func TestContinuousMoveStopsOnPrivacy(t *testing.T) {
 			contains(t, b.call(PTZPath, `<tptz:GetStatus>`+profile+`</tptz:GetStatus>`).ok(t), "<tt:PanTilt>IDLE</tt:PanTilt>")
 		})
 	}
+}
+
+// A ContinuousMove re-reads the position from emeet-pixyd instead of
+// trusting the bridge's own state: the head may have been moved outside the
+// bridge (gesture, the camera's tracking, a preset stored in the camera, a
+// reconnect). TestContinuousRereadsWhileRunning covers a running move.
+func TestContinuousMoveRereadsPosition(t *testing.T) {
+	b := newPTZBridge(t)
+	b.pixyd.SetPosition(-20, 0, 100)
+	slowPan := `<tptz:ContinuousMove>` + profile + `<tptz:Velocity><tt:PanTilt x="0.05" y="0"/></tptz:Velocity></tptz:ContinuousMove>`
+	b.call(PTZPath, slowPan).ok(t)
+	waitFor(t, "pan moves", func() bool { pan, _, _ := b.pixyd.Position(); return pan > -20 })
+	// Something else moves the head while the bridge's move runs.
+	b.call(PTZPath, `<tptz:Stop>`+profile+`</tptz:Stop>`).ok(t)
+	time.Sleep(20 * time.Millisecond)
+	b.pixyd.SetPosition(100, 30, 100)
+	n := len(b.pixyd.Moves())
+	b.call(PTZPath, slowPan).ok(t)
+	waitFor(t, "the next step", func() bool { return len(b.pixyd.Moves()) > n })
+	// The first step continues from 100, not from the bridge's last pan.
+	var pan int
+	if _, err := fmt.Sscanf(b.pixyd.Moves()[n], "pan %d", &pan); err != nil || pan < 100 || pan > 105 {
+		t.Errorf("first step after the outside move: %q, want a pan just above 100", b.pixyd.Moves()[n])
+	}
+
+	b.call(PTZPath, `<tptz:Stop>`+profile+`</tptz:Stop>`).ok(t)
 }
 
 func TestAbsoluteZoomSendsOnlyZoom(t *testing.T) {

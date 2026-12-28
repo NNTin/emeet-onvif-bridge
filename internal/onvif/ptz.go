@@ -244,8 +244,10 @@ func errNotPossible(reason string) error {
 }
 
 // guard refuses camera moves unless emeet-pixyd reports the camera online,
-// controllable and idle: never in privacy mode (moving can uncover the lens)
-// and never while the firmware tracks (it owns the motors then).
+// controllable and idle: never in privacy mode (moving can uncover the lens),
+// never while the firmware tracks (it owns the motors then) and never while
+// gesture control is on (a hand gesture can move the head at any time). It
+// runs before every move and before every continuous-move step.
 func (p *ptzService) guard(ctx context.Context) error {
 	st, err := p.srv.opts.Pixyd.Status(ctx)
 	if err != nil {
@@ -261,6 +263,8 @@ func (p *ptzService) guard(ctx context.Context) error {
 		return errNotPossible("the camera is tracking; PTZ is refused")
 	case st.Mode != pixyd.ModeIdle:
 		return errNotPossible("the camera is in mode " + string(st.Mode) + "; PTZ is refused")
+	case st.Gesture:
+		return errNotPossible("gesture control is on; PTZ is refused")
 	}
 	return nil
 }
@@ -391,11 +395,9 @@ func (p *ptzService) continuousMove(c *call) (soap.Node, error) {
 	if err := p.guard(ctx); err != nil {
 		return soap.Node{}, err
 	}
-	from, err := p.cam.Position(ctx)
-	if err != nil {
+	if err := p.mover.continuous(ctx, vel, timeout); err != nil {
 		return soap.Node{}, cameraError(err)
 	}
-	p.mover.continuous(from, vel, timeout)
 	return soap.El("tptz:ContinuousMoveResponse"), nil
 }
 
