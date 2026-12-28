@@ -243,7 +243,12 @@ func (s *Server) serveSOAP(w http.ResponseWriter, r *http.Request) {
 		}
 		if err := s.verifier.Verify(token); err != nil {
 			s.log.Warn("onvif: authentication failed", "op", req.Operation.Local, "remote", r.RemoteAddr, "reason", err)
-			soap.WriteFault(w, req.Version, soap.NotAuthorized())
+			fault := soap.NotAuthorized()
+			if errors.Is(err, wsse.ErrPasswordText) {
+				fault.Reason = "PasswordText is refused: send the password as a WS-Security PasswordDigest. " +
+					"In Frigate, do not set onvif.tls_insecure for this camera."
+			}
+			soap.WriteFault(w, req.Version, fault)
 			return
 		}
 	}

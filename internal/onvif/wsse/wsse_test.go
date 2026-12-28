@@ -101,29 +101,20 @@ func TestReplayCacheIsBounded(t *testing.T) {
 	}
 }
 
-func TestText(t *testing.T) {
+// PasswordText (and a token without a type) is refused, whether the
+// password is right or not, and the error names the reason.
+func TestTextRefused(t *testing.T) {
 	v := NewVerifier(creds, fixed(now))
-	if err := v.Verify(textToken("onvif", "s3cret")); err != nil {
-		t.Fatal(err)
-	}
 	noType := textToken("onvif", "s3cret")
 	noType.Password.Type = ""
-	if err := v.Verify(noType); err != nil {
-		t.Fatal(err)
-	}
-	if err := v.Verify(textToken(" onvif\n", "\n  s3cret  ")); err != nil {
-		t.Errorf("surrounding whitespace: %v", err)
-	}
-	if err := v.Verify(textToken("onvif", "s3 cret")); !errors.Is(err, ErrRejected) {
-		t.Errorf("inner whitespace accepted: %v", err)
-	}
-	if err := v.Verify(textToken("onvif", "wrong")); !errors.Is(err, ErrRejected) {
-		t.Errorf("wrong text password: %v", err)
-	}
-	old := textToken("onvif", "s3cret")
-	old.Created = "2026-12-28T14:00:00Z"
-	if err := v.Verify(old); !errors.Is(err, ErrRejected) {
-		t.Errorf("old text token: %v", err)
+	for name, tok := range map[string]*UsernameToken{
+		"right password": textToken("onvif", "s3cret"),
+		"wrong password": textToken("onvif", "wrong"),
+		"no type":        noType,
+	} {
+		if err := v.Verify(tok); !errors.Is(err, ErrPasswordText) {
+			t.Errorf("%s: err = %v, want ErrPasswordText", name, err)
+		}
 	}
 }
 

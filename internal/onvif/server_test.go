@@ -175,11 +175,20 @@ func TestReplayRejected(t *testing.T) {
 	b.post(DevicePath, h, `<tds:GetCapabilities/>`).fault(t, 400, "ter:NotAuthorized")
 }
 
-func TestPasswordText(t *testing.T) {
+// PasswordText is refused, with the right password too, and the fault says
+// why; nothing reaches the operation.
+func TestPasswordTextRefused(t *testing.T) {
 	b := newTestBridge(t, nil)
-	h := `<wsse:Security xmlns:wsse="` + wsse.NsWSSE + `"><wsse:UsernameToken><wsse:Username>onvif</wsse:Username>` +
-		`<wsse:Password Type="` + wsse.TypeText + `">s3cret</wsse:Password></wsse:UsernameToken></wsse:Security>`
-	b.post(DevicePath, h, `<tds:GetDeviceInformation/>`).ok(t)
+	for _, typ := range []string{` Type="` + wsse.TypeText + `"`, ""} {
+		h := `<wsse:Security xmlns:wsse="` + wsse.NsWSSE + `"><wsse:UsernameToken><wsse:Username>onvif</wsse:Username>` +
+			`<wsse:Password` + typ + `>s3cret</wsse:Password></wsse:UsernameToken></wsse:Security>`
+		r := b.post(DevicePath, h, `<tds:GetDeviceInformation/>`)
+		r.fault(t, 400, "ter:NotAuthorized")
+		contains(t, r.body, "PasswordText is refused", "PasswordDigest")
+		if strings.Contains(r.body, "GetDeviceInformationResponse") {
+			t.Errorf("the operation ran: %s", r.body)
+		}
+	}
 }
 
 func TestUnsupportedAndMalformed(t *testing.T) {
