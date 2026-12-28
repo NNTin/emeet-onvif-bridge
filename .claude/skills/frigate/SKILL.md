@@ -55,8 +55,16 @@ to every site, block all other origins as it does.
 - Do not use the login page of auth.nntin.xyz. Reuse the kept site token: exchanges are limited to 30 a minute.
 - nntin-bot is an administrator in Frigate. Read freely, but move a camera, delete events or restart Frigate only when the
   task asks for it.
-- Cameras and settings are changed in Frigate itself (Settings > Camera management, or `PUT /api/config/set`), only when the
-  task asks for it. Frigate reaches a camera only by IP address in the home network, on port 554 or 8554 (RTSP) and 80, 8000
-  or 8080 (ONVIF, snapshots). Other ports need a change in the private repository `NNTin/lair.nntin.xyz`, see
-  `docs/frigate/deployment.md` there.
+- Frigate's configuration is `/config/config.yml` on its volume: the only copy in use, written by the settings page and
+  the API. `config.yml` in the private repository `NNTin/lair.nntin.xyz` is only the first version for an empty volume, and
+  changing it does nothing. A daily CronJob backs it up, 30 versions on the same disk (`docs/frigate/deployment.md` there).
+- Add, change or remove a camera, or save the configuration, only when the task asks for it, as for moving a camera or
+  restarting Frigate. Saving restarts Frigate: the configuration editor sends the whole file to
+  `POST /api/config/save?save_option=restart`. `PUT /api/config/set` with `{"config_data": {...}}` writes single keys, which
+  take effect after a restart unless `requires_restart` is 0.
+- Add a camera in Settings > Camera management > Add camera; no commit is needed. Frigate reaches only cameras in
+  `192.168.0.0/24` (not the router or the server), entered by IP address because the pod has no DNS, on port 554 or 8554
+  (RTSP) and 80, 8000 or 8080 (ONVIF, snapshots). Another port needs a line in `policies.yaml` in lair.
+- The Add camera dialog puts the password in the web address, so it lands in the pod's log: give Frigate a camera account of
+  its own, with a password used nowhere else.
 - `/api/config/raw`, `/api/logs/nginx` and Frigate's configuration editor can show camera passwords: never print or post them.
