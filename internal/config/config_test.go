@@ -3,6 +3,8 @@ package config
 import (
 	"io"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -43,5 +45,53 @@ func TestInvalid(t *testing.T) {
 		if _, err := Parse("t", args, env(nil), io.Discard); err == nil {
 			t.Errorf("Parse(%v) accepted", args)
 		}
+	}
+}
+
+func TestValidation(t *testing.T) {
+	for _, args := range [][]string{
+		{"-advertise-host", "camera.local"},
+		{"-rtsp-host", "camera.local"},
+		{"-advertise-port", "70000"},
+		{"-rtsp-port", "0"},
+		{"-video-width", "0"},
+	} {
+		if _, err := Parse("t", args, env(nil), io.Discard); err == nil {
+			t.Errorf("Parse(%v) accepted", args)
+		}
+	}
+	if _, err := Parse("t", nil, env(map[string]string{"EMEET_ONVIF_BRIDGE_RTSP_PORT": "x"}), io.Discard); err == nil {
+		t.Error("accepted a non-numeric environment value")
+	}
+	c, err := Parse("t", []string{"-advertise-host", "192.0.2.10", "-rtsp-port", "554"},
+		env(map[string]string{"EMEET_ONVIF_BRIDGE_RTSP_HOST": "192.0.2.20"}), io.Discard)
+	if err != nil || c.AdvertiseHost != "192.0.2.10" || c.RTSPHost != "192.0.2.20" || c.RTSPPort != 554 || c.Username != DefaultUsername {
+		t.Errorf("config = %+v, err %v", c, err)
+	}
+}
+
+func TestPassword(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "pw")
+	if err := os.WriteFile(file, []byte("s3cret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if pw, err := (Config{PasswordFile: file}).Password(env(nil)); err != nil || pw != "s3cret" {
+		t.Errorf("password file: %q, %v", pw, err)
+	}
+	creds := t.TempDir()
+	if err := os.WriteFile(filepath.Join(creds, CredentialName), []byte("from-systemd"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if pw, err := (Config{}).Password(env(map[string]string{"CREDENTIALS_DIRECTORY": creds})); err != nil || pw != "from-systemd" {
+		t.Errorf("credentials directory: %q, %v", pw, err)
+	}
+	if _, err := (Config{}).Password(env(nil)); err == nil {
+		t.Error("no password source accepted")
+	}
+	empty := filepath.Join(dir, "empty")
+	os.WriteFile(empty, []byte("\n"), 0o600)
+	if _, err := (Config{PasswordFile: empty}).Password(env(nil)); err == nil {
+		t.Error("empty password accepted")
 	}
 }

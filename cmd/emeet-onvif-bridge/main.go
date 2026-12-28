@@ -22,6 +22,8 @@ import (
 	"time"
 
 	"github.com/NNTin/emeet-onvif-bridge/internal/config"
+	"github.com/NNTin/emeet-onvif-bridge/internal/onvif"
+	"github.com/NNTin/emeet-onvif-bridge/internal/onvif/wsse"
 	"github.com/NNTin/emeet-onvif-bridge/internal/pixyd"
 )
 
@@ -70,7 +72,7 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 		}
 		return 0
 	}
-	if err := serve(ctx, cfg, client, log); err != nil {
+	if err := serve(ctx, cfg, getenv, client, log); err != nil {
 		log.Error("bridge stopped", "error", err)
 		return 1
 	}
@@ -83,8 +85,30 @@ func checkPixyd(ctx context.Context, client *pixyd.Client) (pixyd.CompatibilityR
 	return client.Compatibility(ctx)
 }
 
-func serve(ctx context.Context, cfg config.Config, client *pixyd.Client, log *slog.Logger) error {
-	log.Info("starting", "version", version, "listen", cfg.Listen, "pixyd", client.BaseURL())
+func serve(ctx context.Context, cfg config.Config, getenv func(string) string, client *pixyd.Client, log *slog.Logger) error {
+	password, err := cfg.Password(getenv)
+	if err != nil {
+		return err
+	}
+	hostname, _ := os.Hostname()
+	onvifSrv, err := onvif.New(onvif.Options{
+		Credentials:   wsse.Credentials{Username: cfg.Username, Password: password},
+		AdvertiseHost: cfg.AdvertiseHost,
+		AdvertisePort: cfg.AdvertisePort,
+		RTSPHost:      cfg.RTSPHost,
+		RTSPPort:      cfg.RTSPPort,
+		RTSPPath:      cfg.RTSPPath,
+		SnapshotPath:  onvif.SnapshotPath,
+		Video:         onvif.Video{Width: cfg.VideoWidth, Height: cfg.VideoHeight, FrameRate: cfg.VideoFrameRate},
+		Pixyd:         client,
+		Hostname:      hostname,
+		BridgeVersion: version,
+		Log:           log,
+	})
+	if err != nil {
+		return err
+	}
+	log.Info("starting", "version", version, "listen", cfg.Listen, "pixyd", client.BaseURL(), "user", cfg.Username)
 	if rep, err := checkPixyd(ctx, client); err != nil {
 		// pixyd may start later than the bridge; keep running.
 		log.Warn("emeet-pixyd compatibility check failed", "error", err)
@@ -95,6 +119,7 @@ func serve(ctx context.Context, cfg config.Config, client *pixyd.Client, log *sl
 	}
 
 	mux := http.NewServeMux()
+	mux.Handle("/onvif/", onvifSrv.Handler())
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		fmt.Fprintln(w, "ok")

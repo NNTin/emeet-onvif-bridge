@@ -55,3 +55,10 @@ func TestBadFlags(t *testing.T) {
 		t.Errorf("code %d", code)
 	}
 }
+
+func TestRunNeedsPassword(t *testing.T) {
+	var out bytes.Buffer
+	if code := run([]string{"-listen", "127.0.0.1:0"}, noenv, &out, &out); code != 1 || !strings.Contains(out.String(), "no password") {
+		t.Errorf("code %d, output %q", code, out.String())
+	}
+}

@@ -17,7 +17,9 @@ Design and plan: issue #5; one step issue per pull request (#6 to #10).
   pinned spec; do not edit `*.gen.go`, run `go generate ./...`.
 - **Where it runs** (#1): on the emeet-pixyd host by default (pixyd listens on
   127.0.0.1 only), or on another machine through an SSH local forward. The
-  pixyd URL is a setting; nothing assumes the same host.
+  pixyd URL is a setting; nothing assumes the same host. When go2rtc runs on
+  another machine than the bridge, `-rtsp-host` puts its IP into stream URIs
+  while the ONVIF addresses keep pointing at the bridge.
 - **Video**: the bridge does not stream itself. go2rtc on the camera host is
   the only reader of pixyd's MJPEG stream and serves it as RTSP; Frigate
   converts it to H.264.
@@ -50,7 +52,15 @@ go vet ./...
 go generate ./...                                   # pixyd client
 go test -tags pact ./internal/pixyd/                # needs cgo + libpact_ffi
 scripts/verify-contract.sh                          # needs node + jq
+tests/frigate-onvif/run.sh                          # needs uv, or python3 with onvif-zeep-async 4.0
 ```
+
+`tests/frigate-onvif/probe.py` replays the ONVIF calls of Frigate 0.18.4
+(`frigate/ptz/onvif.py`, the Add camera probe in `frigate/api/camera.py`)
+with the library Frigate pins, in lenient and strict zeep mode. zeep stops
+reading a sequence at the first unexpected element, even when lenient, so
+keep response elements in ONVIF schema order. A new ONVIF operation Frigate
+uses belongs in the probe.
 
 Install the Pact FFI library with
 `go install github.com/pact-foundation/pact-go/v2@v2.9.2 && pact-go install --libDir DIR`,
