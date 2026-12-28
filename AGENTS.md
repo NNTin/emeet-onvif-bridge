@@ -1,0 +1,53 @@
+# AGENTS.md
+
+Guidance for coding agents (and humans) working on emeet-onvif-bridge.
+Design and plan: issue #5; one step issue per pull request (#6 to #10).
+
+## Decisions
+
+- **API, not CLI** (#3). The bridge talks to emeet-pixyd only through its HTTP
+  JSON API (`/api/*`, described by `/openapi.json`). The command line over SSH
+  is for debugging only. Missing capabilities are requested upstream rather
+  than worked around with the CLI.
+- **Consumer-driven contract** (#4). Every pixyd operation the bridge uses is
+  listed in `pixyd.RequiredOperations`, covered by a Pact consumer test and
+  checked against the provider's OpenAPI description. See
+  `contracts/README.md`. A new pixyd call needs all three.
+- **Language**: Go. The pixyd client is generated with oapi-codegen from the
+  pinned spec; do not edit `*.gen.go`, run `go generate ./...`.
+- **Where it runs** (#1): on the emeet-pixyd host by default (pixyd listens on
+  127.0.0.1 only), or on another machine through an SSH local forward. The
+  pixyd URL is a setting; nothing assumes the same host.
+- **Video**: the bridge does not stream itself. go2rtc on the camera host is
+  the only reader of pixyd's MJPEG stream and serves it as RTSP; Frigate
+  converts it to H.264.
+- **v1 scope**: manual PTZ (continuous, relative, absolute) and presets.
+  Frigate autotracking comes later.
+
+## Safety rules for the camera
+
+- Refuse PTZ while pixyd reports `camera: privacy` or `tracking`.
+- Never move tilt to -85° or below (the firmware's tilt-down privacy trap).
+- Never use `preset push` / `preset pull` (hardware slots).
+- On real hardware, follow `.claude/skills/emeet-pixy-camera` (note the
+  starting state, restore privacy mode after any test that streams).
+
+## Public repository
+
+Never commit camera images, screenshots of the home, logs with network
+addresses, credentials or tokens. Keep host addresses out of code, tests,
+docs and commit messages.
+
+## Commands
+
+```sh
+go test ./...
+go vet ./...
+go generate ./...                                   # pixyd client
+go test -tags pact ./internal/pixyd/                # needs cgo + libpact_ffi
+scripts/verify-contract.sh                          # needs node + jq
+```
+
+Install the Pact FFI library with
+`go install github.com/pact-foundation/pact-go/v2@v2.9.2 && pact-go install --libDir DIR`,
+then set `CGO_LDFLAGS=-LDIR` and `LD_LIBRARY_PATH=DIR`.

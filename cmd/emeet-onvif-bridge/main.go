@@ -1,0 +1,117 @@
+// Command emeet-onvif-bridge exposes an ONVIF-compatible API for an EMEET
+// PIXY camera driven by emeet-pixyd.
+//
+// Usage:
+//
+//	emeet-onvif-bridge [run] [flags]   serve (default)
+//	emeet-onvif-bridge check [flags]   check emeet-pixyd compatibility and exit
+//	emeet-onvif-bridge version         print the version
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/NNTin/emeet-onvif-bridge/internal/config"
+	"github.com/NNTin/emeet-onvif-bridge/internal/pixyd"
+)
+
+// version is set at build time with -ldflags "-X main.version=...".
+var version = "dev"
+
+func main() {
+	os.Exit(run(os.Args[1:], os.Getenv, os.Stdout, os.Stderr))
+}
+
+func run(args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+	cmd := "run"
+	if len(args) > 0 && (args[0] == "run" || args[0] == "check" || args[0] == "version") {
+		cmd, args = args[0], args[1:]
+	}
+	if cmd == "version" {
+		fmt.Fprintln(stdout, version)
+		return 0
+	}
+	cfg, err := config.Parse("emeet-onvif-bridge "+cmd, args, getenv, stderr)
+	if errors.Is(err, flag.ErrHelp) {
+		return 0
+	}
+	if err != nil {
+		fmt.Fprintln(stderr, "error:", err)
+		return 2
+	}
+	log := slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: cfg.LogLevel}))
+	client, err := pixyd.New(cfg.PixydURL, nil)
+	if err != nil {
+		fmt.Fprintln(stderr, "error:", err)
+		return 2
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	if cmd == "check" {
+		rep, err := checkPixyd(ctx, client)
+		if err != nil {
+			fmt.Fprintln(stderr, "error:", err)
+			return 1
+		}
+		fmt.Fprintln(stdout, rep)
+		if !rep.OK() {
+			return 1
+		}
+		return 0
+	}
+	if err := serve(ctx, cfg, client, log); err != nil {
+		log.Error("bridge stopped", "error", err)
+		return 1
+	}
+	return 0
+}
+
+func checkPixyd(ctx context.Context, client *pixyd.Client) (pixyd.CompatibilityReport, error) {
+	ctx, cancel := context.WithTimeout(ctx, pixyd.DefaultTimeout)
+	defer cancel()
+	return client.Compatibility(ctx)
+}
+
+func serve(ctx context.Context, cfg config.Config, client *pixyd.Client, log *slog.Logger) error {
+	log.Info("starting", "version", version, "listen", cfg.Listen, "pixyd", client.BaseURL())
+	if rep, err := checkPixyd(ctx, client); err != nil {
+		// pixyd may start later than the bridge; keep running.
+		log.Warn("emeet-pixyd compatibility check failed", "error", err)
+	} else if !rep.OK() {
+		log.Warn("emeet-pixyd is not fully compatible", "report", rep.String())
+	} else {
+		log.Info("emeet-pixyd compatible", "report", rep.String())
+	}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		fmt.Fprintln(w, "ok")
+	})
+	srv := &http.Server{
+		Addr:              cfg.Listen,
+		Handler:           mux,
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	errc := make(chan error, 1)
+	go func() { errc <- srv.ListenAndServe() }()
+	select {
+	case err := <-errc:
+		return err
+	case <-ctx.Done():
+	}
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return srv.Shutdown(shutdownCtx)
+}

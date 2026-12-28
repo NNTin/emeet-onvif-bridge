@@ -1,0 +1,390 @@
+//go:build pact
+
+// Consumer contract tests: the bridge (consumer) against emeet-pixyd
+// (provider). Each test drives the real Client against a Pact mock server
+// and records the interaction in contracts/pacts/. The pact file is checked
+// against the provider's OpenAPI description in CI (see contracts/README.md).
+//
+// Run with: go test -tags pact ./internal/pixyd/ (needs cgo and libpact_ffi).
+package pixyd
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/pact-foundation/pact-go/v2/consumer"
+	"github.com/pact-foundation/pact-go/v2/matchers"
+)
+
+const (
+	consumerName = "emeet-onvif-bridge"
+	providerName = "emeet-pixyd"
+	pactDir      = "../../contracts/pacts"
+)
+
+// Provider states.
+const (
+	stateIdle        = "the camera is online and idle"
+	stateOffline     = "the camera is offline"
+	statePresetDoor  = "the camera is online and a preset named door exists"
+	stateNoPresetXyz = "the camera is online and no preset named xyz exists"
+)
+
+func TestMain(m *testing.M) {
+	// Start from an empty pact so that removed interactions disappear.
+	os.Remove(filepath.Join(pactDir, consumerName+"-"+providerName+".json"))
+	os.Exit(m.Run())
+}
+
+func newPact(t *testing.T) *consumer.V3HTTPMockProvider {
+	t.Helper()
+	p, err := consumer.NewV3Pact(consumer.MockHTTPProviderConfig{
+		Consumer: consumerName,
+		Provider: providerName,
+		PactDir:  pactDir,
+		LogDir:   t.TempDir(),
+		Host:     "127.0.0.1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func clientFor(cfg consumer.MockServerConfig) (*Client, error) {
+	return New(fmt.Sprintf("http://%s:%d", cfg.Host, cfg.Port), nil)
+}
+
+// obj is a JSON object whose values may be Pact matchers.
+type obj = map[string]any
+
+var jsonType = matchers.S("application/json")
+
+func jsonResponse(body any) consumer.V3ResponseBuilderFunc {
+	return func(b *consumer.V3ResponseBuilder) {
+		b.Header("Content-Type", matchers.Term("application/json", `^application/json`)).JSONBody(body)
+	}
+}
+
+func problemResponse(status int, code, detail string) consumer.V3ResponseBuilderFunc {
+	return func(b *consumer.V3ResponseBuilder) {
+		b.Header("Content-Type", matchers.Term("application/problem+json", `^application/problem\+json`)).
+			JSONBody(obj{
+				"title":  matchers.Like("Error"),
+				"status": matchers.Integer(status),
+				"detail": matchers.Like(detail),
+				"code":   matchers.S(code),
+			})
+	}
+}
+
+func jsonRequest(body any) consumer.V3RequestBuilderFunc {
+	return func(b *consumer.V3RequestBuilder) {
+		b.Header("Content-Type", jsonType).JSONBody(body)
+	}
+}
+
+func position(pan, tilt, zoom int) obj {
+	return obj{
+		"pan":  matchers.Integer(pan),
+		"tilt": matchers.Integer(tilt),
+		"zoom": matchers.Integer(zoom),
+	}
+}
+
+// statusBody holds the Status fields the bridge reads, plus the remaining
+// required ones.
+func statusBody(mode Mode, online bool) obj {
+	return obj{
+		"camera":       matchers.Term(string(mode), `^(idle|tracking|privacy)$`),
+		"device":       matchers.Like("/dev/video0"),
+		"model":        matchers.Like("PIXY"),
+		"online":       matchers.Like(online),
+		"controllable": matchers.Like(online),
+		"inCall":       matchers.Like(false),
+		"auto":         matchers.Term("off", `^(off|full|tracking-only|privacy-only)$`),
+		"audio":        matchers.Term("live", `^(nc|live|original)$`),
+		"gesture":      matchers.Like(false),
+		"version":      matchers.Like("dev"),
+		"degraded":     matchers.Like(false),
+		"trackMode":    matchers.Term("none", `^(none|face|halfbody|fullbody)$`),
+	}
+}
+
+func actionBody(message string, ptz obj) obj {
+	m := obj{
+		"message": matchers.Like(message),
+		"status":  statusBody(ModeIdle, true),
+	}
+	if ptz != nil {
+		m["ptz"] = ptz
+	}
+	return m
+}
+
+func expect(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPactStatus(t *testing.T) {
+	p := newPact(t)
+	p.AddInteraction().
+		Given(stateIdle).
+		UponReceiving("a request for the daemon status").
+		WithRequest("GET", "/api/status").
+		WillRespondWith(200, jsonResponse(statusBody(ModeIdle, true)))
+	expect(t, p.ExecuteTest(t, func(cfg consumer.MockServerConfig) error {
+		c, err := clientFor(cfg)
+		if err != nil {
+			return err
+		}
+		s, err := c.Status(context.Background())
+		if err != nil {
+			return err
+		}
+		if s.Mode != ModeIdle || !s.Online || !s.Controllable {
+			return fmt.Errorf("status = %+v", s)
+		}
+		return nil
+	}))
+}
+
+func TestPactHealth(t *testing.T) {
+	p := newPact(t)
+	p.AddInteraction().
+		Given(stateIdle).
+		UponReceiving("a health probe while the camera is online").
+		WithRequest("GET", "/api/health").
+		WillRespondWith(200, jsonResponse(obj{
+			"status":   matchers.S("ok"),
+			"camera":   matchers.Term("idle", `^(idle|tracking|privacy)$`),
+			"version":  matchers.Like("dev"),
+			"degraded": matchers.Like(false),
+		}))
+	expect(t, p.ExecuteTest(t, func(cfg consumer.MockServerConfig) error {
+		c, err := clientFor(cfg)
+		if err != nil {
+			return err
+		}
+		h, err := c.Health(context.Background())
+		if err != nil {
+			return err
+		}
+		if !h.OK {
+			return fmt.Errorf("health = %+v", h)
+		}
+		return nil
+	}))
+}
+
+func TestPactHealthOffline(t *testing.T) {
+	p := newPact(t)
+	p.AddInteraction().
+		Given(stateOffline).
+		UponReceiving("a health probe while the camera is offline").
+		WithRequest("GET", "/api/health").
+		WillRespondWith(503, jsonResponse(obj{
+			"status":   matchers.S("offline"),
+			"camera":   matchers.Term("privacy", `^(idle|tracking|privacy)$`),
+			"version":  matchers.Like("dev"),
+			"degraded": matchers.Like(false),
+		}))
+	expect(t, p.ExecuteTest(t, func(cfg consumer.MockServerConfig) error {
+		c, err := clientFor(cfg)
+		if err != nil {
+			return err
+		}
+		h, err := c.Health(context.Background())
+		if err != nil {
+			return err
+		}
+		if h.OK {
+			return fmt.Errorf("health = %+v", h)
+		}
+		return nil
+	}))
+}
+
+func TestPactPosition(t *testing.T) {
+	p := newPact(t)
+	p.AddInteraction().
+		Given(stateIdle).
+		UponReceiving("a request for the camera position").
+		WithRequest("GET", "/api/ptz").
+		WillRespondWith(200, jsonResponse(position(10, -5, 120)))
+	expect(t, p.ExecuteTest(t, func(cfg consumer.MockServerConfig) error {
+		c, err := clientFor(cfg)
+		if err != nil {
+			return err
+		}
+		pos, err := c.Position(context.Background())
+		if err != nil {
+			return err
+		}
+		if pos != (Position{10, -5, 120}) {
+			return fmt.Errorf("position = %+v", pos)
+		}
+		return nil
+	}))
+}
+
+func TestPactMoves(t *testing.T) {
+	cases := []struct {
+		axis  string
+		value int
+		ptz   obj
+		call  func(*Client, context.Context, int) (MoveResult, error)
+	}{
+		{"pan", 20, position(20, 0, 100), (*Client).SetPan},
+		{"tilt", -30, position(0, -30, 100), (*Client).SetTilt},
+		{"zoom", 130, position(0, 0, 130), (*Client).SetZoom},
+	}
+	for _, tc := range cases {
+		t.Run(tc.axis, func(t *testing.T) {
+			p := newPact(t)
+			p.AddInteraction().
+				Given(stateIdle).
+				UponReceiving("an absolute "+tc.axis+" move").
+				WithRequest("POST", "/api/ptz/"+tc.axis, jsonRequest(map[string]int{tc.axis: tc.value})).
+				WillRespondWith(200, jsonResponse(actionBody(tc.axis+" moved", tc.ptz)))
+			expect(t, p.ExecuteTest(t, func(cfg consumer.MockServerConfig) error {
+				c, err := clientFor(cfg)
+				if err != nil {
+					return err
+				}
+				res, err := tc.call(c, context.Background(), tc.value)
+				if err != nil {
+					return err
+				}
+				if !res.HasPosition {
+					return fmt.Errorf("result has no position: %+v", res)
+				}
+				return nil
+			}))
+		})
+	}
+}
+
+func TestPactMoveOffline(t *testing.T) {
+	p := newPact(t)
+	p.AddInteraction().
+		Given(stateOffline).
+		UponReceiving("a pan move while the camera is offline").
+		WithRequest("POST", "/api/ptz/pan", jsonRequest(map[string]int{"pan": 20})).
+		WillRespondWith(503, problemResponse(503, "device.not_found", "pan: device not found"))
+	expect(t, p.ExecuteTest(t, func(cfg consumer.MockServerConfig) error {
+		c, err := clientFor(cfg)
+		if err != nil {
+			return err
+		}
+		_, err = c.SetPan(context.Background(), 20)
+		if !HasCode(err, "device.not_found") {
+			return fmt.Errorf("err = %v, want device.not_found", err)
+		}
+		return nil
+	}))
+}
+
+func TestPactCenter(t *testing.T) {
+	p := newPact(t)
+	p.AddInteraction().
+		Given(stateIdle).
+		UponReceiving("a request to center the camera").
+		WithRequest("POST", "/api/center").
+		WillRespondWith(200, jsonResponse(actionBody("centered", position(0, 0, 100))))
+	expect(t, p.ExecuteTest(t, func(cfg consumer.MockServerConfig) error {
+		c, err := clientFor(cfg)
+		if err != nil {
+			return err
+		}
+		_, err = c.Center(context.Background())
+		return err
+	}))
+}
+
+func TestPactPresetList(t *testing.T) {
+	p := newPact(t)
+	p.AddInteraction().
+		Given(statePresetDoor).
+		UponReceiving("a request for the saved presets").
+		WithRequest("GET", "/api/preset").
+		WillRespondWith(200, jsonResponse(obj{
+			"limit": matchers.Integer(16),
+			"presets": matchers.EachLike(obj{
+				"name":     matchers.Like("door"),
+				"position": position(-40, 5, 120),
+			}, 1),
+		}))
+	expect(t, p.ExecuteTest(t, func(cfg consumer.MockServerConfig) error {
+		c, err := clientFor(cfg)
+		if err != nil {
+			return err
+		}
+		ps, limit, err := c.Presets(context.Background())
+		if err != nil {
+			return err
+		}
+		if len(ps) != 1 || ps[0].Name != "door" || limit != 16 {
+			return fmt.Errorf("presets = %+v, limit %d", ps, limit)
+		}
+		return nil
+	}))
+}
+
+func TestPactPresetCommands(t *testing.T) {
+	cases := []struct {
+		verb string
+		ptz  obj
+		call func(*Client, context.Context, string) (MoveResult, error)
+	}{
+		{"save", nil, (*Client).SavePreset},
+		{"load", position(-40, 5, 120), (*Client).LoadPreset},
+		{"delete", nil, (*Client).DeletePreset},
+	}
+	for _, tc := range cases {
+		t.Run(tc.verb, func(t *testing.T) {
+			p := newPact(t)
+			p.AddInteraction().
+				Given(statePresetDoor).
+				UponReceiving("a request to "+tc.verb+" the preset door").
+				WithRequest("POST", "/api/preset/"+tc.verb+"/door").
+				WillRespondWith(200, jsonResponse(actionBody("preset "+tc.verb+" door", tc.ptz)))
+			expect(t, p.ExecuteTest(t, func(cfg consumer.MockServerConfig) error {
+				c, err := clientFor(cfg)
+				if err != nil {
+					return err
+				}
+				_, err = tc.call(c, context.Background(), "door")
+				return err
+			}))
+		})
+	}
+}
+
+func TestPactPresetNotFound(t *testing.T) {
+	p := newPact(t)
+	p.AddInteraction().
+		Given(stateNoPresetXyz).
+		UponReceiving("a request to load a preset that does not exist").
+		WithRequest("POST", "/api/preset/load/xyz").
+		WillRespondWith(404, problemResponse(404, "preset.not_found", "preset load xyz: preset not found"))
+	expect(t, p.ExecuteTest(t, func(cfg consumer.MockServerConfig) error {
+		c, err := clientFor(cfg)
+		if err != nil {
+			return err
+		}
+		_, err = c.LoadPreset(context.Background(), "xyz")
+		var pe *Error
+		if !errors.As(err, &pe) || pe.HTTPStatus != 404 || pe.Code != "preset.not_found" {
+			return fmt.Errorf("err = %v, want preset.not_found", err)
+		}
+		return nil
+	}))
+}

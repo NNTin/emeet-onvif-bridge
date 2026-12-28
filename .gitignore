@@ -1,0 +1,4 @@
+/emeet-onvif-bridge
+/dist/
+/tools/contract/node_modules/
+logs/
