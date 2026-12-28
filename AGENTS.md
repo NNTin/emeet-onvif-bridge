@@ -26,7 +26,10 @@ Design and plan: issue #5; one step issue per pull request (#6 to #10).
 
 ## Safety rules for the camera
 
-- Refuse PTZ while pixyd reports `camera: privacy` or `tracking`.
+- Refuse PTZ while pixyd reports `camera: privacy` or `tracking`. This check
+  belongs to the ONVIF PTZ service (`internal/onvif/ptz`, step 3, #8), which
+  reads the daemon status before every move; `internal/pixyd` only enforces
+  request limits (device ranges, `TiltSafeMin`, preset names).
 - Never move tilt to -85° or below (the firmware's tilt-down privacy trap);
   `pixyd.Client.SetTilt` refuses anything below `pixyd.TiltSafeMin` (-84).
 - Never use `preset push` / `preset pull` (hardware slots).

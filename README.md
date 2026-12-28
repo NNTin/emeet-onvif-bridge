@@ -19,6 +19,14 @@ emeet-pixyd listens on 127.0.0.1 only and has no authentication. The bridge
 normally runs on the same machine; on another machine, point `-pixyd-url` at
 an SSH local forward to the daemon.
 
+## Safety
+
+- Tilt is never sent below -84° (`pixyd.TiltSafeMin`): at -85° and below the
+  firmware's tilt-down privacy trap covers the lens. Enforced in
+  `internal/pixyd`.
+- PTZ is refused while emeet-pixyd reports privacy or tracking mode. Enforced
+  by the ONVIF PTZ service (step 3, #8).
+
 ## Usage
 
 ```sh

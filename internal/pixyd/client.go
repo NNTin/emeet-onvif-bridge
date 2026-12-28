@@ -4,6 +4,13 @@
 // (package pixydapi) with the small, typed surface the bridge needs: daemon
 // status, the camera position, absolute moves and presets. Every request it
 // can send is covered by the consumer contract tests in pact_test.go.
+//
+// Safety: the client enforces only the request-level limits: the device
+// ranges, TiltSafeMin (the firmware's tilt-down privacy trap) and preset-name
+// rules. It does not know whether a move is allowed right now. Refusing PTZ
+// while the daemon reports privacy or tracking mode is the job of the ONVIF
+// PTZ service (internal/onvif/ptz, step 3, issue #8), which reads Status
+// before every move.
 package pixyd
 
 import (
