@@ -94,6 +94,13 @@ type mover struct {
 	now   func() time.Time
 	guard func(ctx context.Context) error
 
+	// cmd serializes the commands sent to the camera: a continuous-move
+	// step holds it while it sends and re-checks gen once it has it, and a
+	// discrete move makes running steps stale, then holds it until its own
+	// commands are sent, so no stale step can follow a discrete move.
+	// Lock order: cmd before mu.
+	cmd sync.Mutex
+
 	mu       sync.Mutex
 	running  bool
 	gen      int        // incremented by every stop or new discrete move
@@ -169,13 +176,19 @@ func (m *mover) stop(panTilt, zoom bool) {
 	}
 }
 
-// halt ends any continuous movement before a discrete move.
-func (m *mover) halt() {
+// beginDiscrete ends any continuous movement before a discrete move. It
+// waits for a continuous-move step in flight, and holds off later steps
+// until the returned function is called, after the discrete move's
+// commands are sent.
+func (m *mover) beginDiscrete() (end func()) {
+	// Make running steps stale first, so none sends once it gets cmd.
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	m.vel = [3]float64{}
 	m.running = false
 	m.gen++
+	m.mu.Unlock()
+	m.cmd.Lock()
+	return m.cmd.Unlock
 }
 
 // continuous starts or changes a continuous move. Velocities are generic,
@@ -255,6 +268,16 @@ func (m *mover) run(gen int) {
 				return
 			}
 		}
+		// Send under cmd, unless a stop or a discrete move came first.
+		m.cmd.Lock()
+		m.mu.Lock()
+		stale := m.gen != gen
+		m.mu.Unlock()
+		if stale {
+			m.cmd.Unlock()
+			cancel()
+			return
+		}
 		to := from
 		failed := false
 		for a, set := range [3]func(context.Context, int) (pixyd.MoveResult, error){m.cam.SetPan, m.cam.SetTilt, m.cam.SetZoom} {
@@ -282,6 +305,7 @@ func (m *mover) run(gen int) {
 			m.noteMoveLocked(from, to)
 		}
 		m.mu.Unlock()
+		m.cmd.Unlock()
 		if failed {
 			m.endRun(gen)
 			return

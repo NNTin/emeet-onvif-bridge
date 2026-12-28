@@ -422,7 +422,11 @@ func (p *ptzService) stopMove(c *call) (soap.Node, error) {
 
 // moveTo sends the axes of target that differ from the current position.
 func (p *ptzService) moveTo(ctx context.Context, from, target pixyd.Position) error {
-	p.mover.halt()
+	defer p.mover.beginDiscrete()()
+	// A continuous-move step may have moved the camera since from was read.
+	if now, err := p.cam.Position(ctx); err == nil {
+		from = now
+	}
 	target = safePosition(target)
 	steps := []struct {
 		changed bool
@@ -561,7 +565,7 @@ func (p *ptzService) gotoHome(c *call) (soap.Node, error) {
 		return soap.Node{}, err
 	}
 	from, _ := p.cam.Position(ctx)
-	p.mover.halt()
+	defer p.mover.beginDiscrete()()
 	if _, err := p.cam.Center(ctx); err != nil {
 		return soap.Node{}, cameraError(err)
 	}
@@ -711,7 +715,7 @@ func (p *ptzService) gotoPreset(c *call) (soap.Node, error) {
 		return soap.Node{}, noToken(token)
 	}
 	from, _ := p.cam.Position(ctx)
-	p.mover.halt()
+	defer p.mover.beginDiscrete()()
 	res, err := p.cam.LoadPreset(ctx, token)
 	if pixyd.HasCode(err, "preset.not_found") {
 		return soap.Node{}, noToken(token)
