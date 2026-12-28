@@ -6,10 +6,14 @@
 //	emeet-onvif-bridge [run] [flags]   serve (default)
 //	emeet-onvif-bridge check [flags]   check emeet-pixyd compatibility and exit
 //	emeet-onvif-bridge version         print the version
+//	emeet-onvif-bridge jwk [-kid KID] KEY-FILE
+//	                                   print the public JWK of a P-256 key
+//	                                   (-frigate-auth client-assertion)
 package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -44,6 +48,9 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 	if cmd == "version" {
 		fmt.Fprintln(stdout, version)
 		return 0
+	}
+	if len(args) > 0 && args[0] == "jwk" {
+		return printJWK(args[1:], stdout, stderr)
 	}
 	cfg, err := config.Parse("emeet-onvif-bridge "+cmd, args, getenv, stderr)
 	if errors.Is(err, flag.ErrHelp) {
@@ -123,16 +130,25 @@ func serve(ctx context.Context, cfg config.Config, getenv func(string) string, c
 	}
 
 	if cfg.FrigateURL != "" {
-		fc, err := frigate.New(cfg.FrigateURL, cfg.FrigateCamera, frigate.Auth{
-			TokenFile: cfg.FrigateTokenFile, User: cfg.FrigateUser, PasswordFile: cfg.FrigatePasswordFile,
-		}, nil)
+		fc, err := frigate.New(cfg.FrigateURL, cfg.FrigateCamera, cfg.FrigateAuth(), nil)
 		if err != nil {
 			return err
 		}
 		f := privacy.New(fc, client, privacy.Options{
 			Interval: cfg.FrigatePoll, Grace: cfg.FrigateGrace, OnDelay: cfg.FrigateOnDelay, Log: log,
 		})
-		log.Info("privacy follows Frigate's camera switch", "frigate", cfg.FrigateURL, "camera", cfg.FrigateCamera)
+		// Who the bridge is to Frigate; no secrets.
+		who := []any{"auth", cfg.FrigateAuthMode}
+		switch cfg.FrigateAuthMode {
+		case frigate.AuthClientAssertion:
+			who = append(who, "client_id", cfg.FrigateClientID)
+		case frigate.AuthClientCredentials:
+			who = append(who, "client_id", cfg.FrigateClientID, "user", cfg.FrigateUser)
+		case frigate.AuthFrigateLogin, frigate.AuthBasic:
+			who = append(who, "user", cfg.FrigateUser)
+		}
+		log.Info("privacy follows Frigate's camera switch",
+			append([]any{"frigate", cfg.FrigateURL, "camera", cfg.FrigateCamera}, who...)...)
 		go f.Run(ctx)
 	}
 
@@ -161,4 +177,40 @@ func serve(ctx context.Context, cfg config.Config, getenv func(string) string, c
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	return srv.Shutdown(shutdownCtx)
+}
+
+// printJWK prints the public half of the client-assertion key as a JWK,
+// with its kid, for the identity provider to trust. It prints no private
+// material.
+func printJWK(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("emeet-onvif-bridge jwk", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	kid := fs.String("kid", "", "kid to put into the JWK (default: the RFC 7638 thumbprint, as -frigate-key-id defaults to)")
+	fs.Usage = func() {
+		fmt.Fprintln(stderr, "usage: emeet-onvif-bridge jwk [-kid KID] KEY-FILE")
+		fs.PrintDefaults()
+	}
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	if fs.NArg() != 1 {
+		fs.Usage()
+		return 2
+	}
+	key, err := frigate.LoadKey(fs.Arg(0))
+	if err != nil {
+		fmt.Fprintln(stderr, "error:", err)
+		return 1
+	}
+	jwk, err := frigate.PublicJWK(key, *kid)
+	if err != nil {
+		fmt.Fprintln(stderr, "error:", err)
+		return 1
+	}
+	out, _ := json.Marshal(jwk)
+	fmt.Fprintln(stdout, string(out))
+	return 0
 }

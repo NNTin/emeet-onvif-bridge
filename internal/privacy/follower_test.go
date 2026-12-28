@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"sync/atomic"
 	"testing"
@@ -266,4 +267,60 @@ func TestRunStopsWithTheContext(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("Run did not stop")
 	}
+}
+
+// End to end with the real Frigate client and a client-credentials token
+// endpoint: when the token endpoint fails and the proxy refuses the token
+// (302 to its login page), Frigate is unreadable, and after Grace the camera
+// goes into privacy.
+func TestTokenFailureLeadsToPrivacyAfterGrace(t *testing.T) {
+	var tokenDown, revoked atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		switch req.URL.Path {
+		case "/token/":
+			if tokenDown.Load() {
+				http.Error(w, "down", http.StatusServiceUnavailable)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.Write([]byte(`{"access_token":"jwt-1","token_type":"Bearer","expires_in":3600}`))
+		case "/api/config":
+			if revoked.Load() || req.Header.Get("Authorization") != "Bearer jwt-1" {
+				http.Redirect(w, req, "https://auth.example/flows/login", http.StatusFound)
+				return
+			}
+			w.Write([]byte(`{"cameras":{"pixy":{"enabled":true}}}`))
+		}
+	}))
+	defer srv.Close()
+	pw := t.TempDir() + "/app-password"
+	if err := os.WriteFile(pw, []byte("app-pw\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fc, err := frigate.New(srv.URL, "pixy", frigate.Auth{Mode: frigate.AuthClientCredentials, TokenURL: srv.URL + "/token/",
+		ClientID: "c", User: "frigate-pixy-bridge", PasswordFile: pw}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := newRig(t, true, "idle")
+	r.f.sw = fc
+	r.tick(0)
+	r.wantMode("idle")
+	tokenDown.Store(true)
+	revoked.Store(true)
+	for elapsed := interval; elapsed < grace; elapsed += interval {
+		r.tick(interval)
+		r.wantMode("idle")
+	}
+	r.tick(interval)
+	r.wantMode("privacy")
+	// The token endpoint is back: a new token, the camera reads on again,
+	// and the lens opens after the on-delay.
+	tokenDown.Store(false)
+	revoked.Store(false)
+	time.Sleep(1100 * time.Millisecond) // the token fetch backoff runs on real time
+	for range 3 {
+		r.tick(interval)
+	}
+	r.wantMode("idle")
 }

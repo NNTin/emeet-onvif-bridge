@@ -55,6 +55,7 @@ go build ./cmd/emeet-onvif-bridge
 ./emeet-onvif-bridge check                 # is the daemon's API compatible?
 printf '%s\n' 'a-dedicated-password' > onvif-password && chmod 600 onvif-password
 ./emeet-onvif-bridge -username onvif -password-file onvif-password
+./emeet-onvif-bridge jwk frigate-jwt.key   # public JWK of the -frigate-key-file key
 ```
 
 ONVIF endpoints (SOAP 1.2, WS-UsernameToken with PasswordDigest; PasswordText
@@ -109,8 +110,12 @@ to (Frigate's pod has no DNS), unless `-advertise-host` sets one.
 | `-snapshot-source` | `EMEET_ONVIF_BRIDGE_SNAPSHOT_SOURCE` | `http://127.0.0.1:1984/api/frame.jpeg?src=RTSP_PATH` (go2rtc); `off` disables snapshots |
 | `-frigate-url` | `EMEET_ONVIF_BRIDGE_FRIGATE_URL` | empty: off; Frigate's base URL makes its camera switch the privacy switch (below) |
 | `-frigate-camera` | `EMEET_ONVIF_BRIDGE_FRIGATE_CAMERA` | `pixy` |
-| `-frigate-user`, `-frigate-password-file` | `EMEET_ONVIF_BRIDGE_FRIGATE_USER`, `..._FRIGATE_PASSWORD_FILE` | Frigate login (any role) |
-| `-frigate-token-file` | `EMEET_ONVIF_BRIDGE_FRIGATE_TOKEN_FILE` | bearer token instead of a login, re-read before every request |
+| `-frigate-auth` | `EMEET_ONVIF_BRIDGE_FRIGATE_AUTH` | `none`; or `client-assertion` (recommended), `client-credentials`, `basic`, `frigate-login`, `token-file` (below) |
+| `-frigate-token-url`, `-frigate-client-id` | `EMEET_ONVIF_BRIDGE_FRIGATE_TOKEN_URL`, `..._FRIGATE_CLIENT_ID` | `client-assertion`, `client-credentials`: the OAuth2 token endpoint and client id |
+| `-frigate-key-file`, `-frigate-key-id` | `EMEET_ONVIF_BRIDGE_FRIGATE_KEY_FILE`, `..._FRIGATE_KEY_ID` | `client-assertion`: the P-256 private key (PEM) and its kid (default: the RFC 7638 thumbprint) |
+| `-frigate-jwt-issuer`, `-frigate-jwt-subject`, `-frigate-jwt-audience` | `EMEET_ONVIF_BRIDGE_FRIGATE_JWT_ISSUER`, `..._SUBJECT`, `..._AUDIENCE` | `client-assertion`: the assertion's `iss`, `sub` (default: the client id) and `aud` (default: the token URL) |
+| `-frigate-user`, `-frigate-password-file` | `EMEET_ONVIF_BRIDGE_FRIGATE_USER`, `..._FRIGATE_PASSWORD_FILE` | the account and its password or app password |
+| `-frigate-token-file` | `EMEET_ONVIF_BRIDGE_FRIGATE_TOKEN_FILE` | `token-file`: a bearer token rotated by another process, re-read before every request |
 | `-frigate-poll`, `-frigate-grace`, `-frigate-on-delay` | `EMEET_ONVIF_BRIDGE_FRIGATE_POLL`, `..._GRACE`, `..._ON_DELAY` | `3s`, `30s`, `5s` |
 | `-log-level` | `EMEET_ONVIF_BRIDGE_LOG_LEVEL` | `info` |
 
@@ -238,12 +243,44 @@ Privacy is the safe state:
   unplugged) is retried on the next poll.
 - Other RTSP clients play no part: only Frigate's switch counts.
 
-Frigate's `/api/config` needs an authenticated user (any role). Give the
-bridge a Frigate viewer account of its own and use `-frigate-user` with
-`-frigate-password-file` (Frigate's own login, port 8971), or
-`-frigate-token-file` with a bearer token that another process keeps fresh
-(an authenticating proxy in front of Frigate). The bridge needs a route to
-that address from the camera host.
+Frigate's `/api/config` needs an authenticated user (any role); give the
+bridge a viewer account of its own. `-frigate-auth` selects how:
+
+- `client-assertion` (recommended): Frigate behind authentik (or another
+  OAuth2 provider), and no shared secret. The camera host has an ECDSA
+  P-256 key of its own (`-frigate-key-file`, PEM, made for example with
+  `openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256`), and
+  the provider trusts its public key, which
+  `emeet-onvif-bridge jwk [-kid KID] KEY-FILE` prints as a JWK (with the
+  kid; no private part). For each access token the bridge signs a client
+  assertion (RFC 7523, ES256: `iss`, `sub`, `aud`, `iat`, `exp` three
+  minutes later, a random `jti`; header `kid`) and posts the
+  client-credentials grant to `-frigate-token-url` with `client_id` =
+  `-frigate-client-id`,
+  `client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bearer`
+  and `client_assertion`. `iss` and `sub` default to the client id, `aud`
+  to the token URL; `-frigate-jwt-*` change them to what the provider
+  checks. The key file is read for every assertion, so it can be rotated.
+  The access token is kept in memory, renewed before it expires (one minute
+  early, or after four fifths of a short lifetime), and sent as
+  `Authorization: Bearer`. A failed renewal keeps the current token until it
+  expires and retries with backoff (1 s doubling to 1 min). When Frigate's
+  proxy refuses the token (401, or its 302 to the login page), the bridge
+  fetches a new one once; if Frigate refuses new tokens too, further
+  fetches back off the same way until it accepts one.
+- `client-credentials`: the same, but authenticating as an authentik
+  service account (`username` = `-frigate-user`, `password` = its app
+  password from `-frigate-password-file`) instead of with a key.
+- `basic`: that account and app password as HTTP Basic authentication,
+  for a proxy that accepts it.
+- `frigate-login`: Frigate's own login (`POST /api/login`) with a Frigate
+  user and its password.
+- `token-file`: a bearer token that another process keeps fresh.
+
+Secrets are read from files (systemd `LoadCredential` in the NixOS module),
+kept in memory and never logged. While Frigate cannot be read, whatever the
+reason (no token, refused credentials, network), the camera goes into
+privacy after `-frigate-grace`.
 
 Why Frigate's API and not go2rtc: watching go2rtc's RTSP consumers was the
 alternative, since Frigate stops pulling the stream when the camera is off.
