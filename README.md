@@ -64,7 +64,8 @@ to (Frigate's pod has no DNS), unless `-advertise-host` sets one.
 | `-log-level` | `EMEET_ONVIF_BRIDGE_LOG_LEVEL` | `info` |
 
 The password is only read from a file, never from a flag or an environment
-variable.
+variable. Surrounding whitespace (such as the final line break) is ignored,
+both in the file and in the credentials clients send.
 
 ## Development
 

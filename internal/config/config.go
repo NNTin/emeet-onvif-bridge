@@ -159,8 +159,9 @@ func Parse(name string, args []string, getenv func(string) string, output io.Wri
 }
 
 // Password reads the ONVIF password from PasswordFile, or from
-// $CREDENTIALS_DIRECTORY/password when no file is configured. Trailing line
-// breaks are removed.
+// $CREDENTIALS_DIRECTORY/password when no file is configured. Surrounding
+// whitespace (including the final line break) is ignored, the same way the
+// ONVIF server ignores it around a received PasswordText.
 func (c Config) Password(getenv func(string) string) (string, error) {
 	path := c.PasswordFile
 	if path == "" {
@@ -174,7 +175,7 @@ func (c Config) Password(getenv func(string) string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("read password: %w", err)
 	}
-	pw := strings.TrimRight(string(b), "\r\n")
+	pw := strings.TrimSpace(string(b))
 	if pw == "" {
 		return "", fmt.Errorf("password file %s is empty", path)
 	}

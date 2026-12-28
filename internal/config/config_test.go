@@ -73,7 +73,7 @@ func TestValidation(t *testing.T) {
 func TestPassword(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "pw")
-	if err := os.WriteFile(file, []byte("s3cret\n"), 0o600); err != nil {
+	if err := os.WriteFile(file, []byte("  s3cret \r\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if pw, err := (Config{PasswordFile: file}).Password(env(nil)); err != nil || pw != "s3cret" {
