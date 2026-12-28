@@ -9,30 +9,41 @@ Design and plan: issue #5; one step issue per pull request (#6 to #10).
   JSON API (`/api/*`, described by `/openapi.json`). The command line over SSH
   is for debugging only. Missing capabilities are requested upstream rather
   than worked around with the CLI.
-- **Consumer-driven contract** (#4). Every pixyd operation the bridge uses is
-  listed in `pixyd.RequiredOperations`, covered by a Pact consumer test and
+- **Consumer-driven contract** (#4). Every pixyd operation the bridge uses
+  (and `GET /api/stream`, which go2rtc reads) is listed in
+  `pixyd.RequiredOperations`, covered by a Pact consumer test and
   checked against the provider's OpenAPI description. See
   `contracts/README.md`. A new pixyd call needs all three.
 - **Language**: Go. The pixyd client is generated with oapi-codegen from the
   pinned spec; do not edit `*.gen.go`, run `go generate ./...`.
-- **Where it runs** (#1): on the emeet-pixyd host by default (pixyd listens on
-  127.0.0.1 only), or on another machine through an SSH local forward. The
-  pixyd URL is a setting; nothing assumes the same host. When go2rtc runs on
-  another machine than the bridge, `-rtsp-host` puts its IP into stream URIs
-  while the ONVIF addresses keep pointing at the bridge.
+- **Where it runs**: supported on the emeet-pixyd host (the Pi; pixyd
+  listens on 127.0.0.1 only) only, with go2rtc on the same host. Running
+  elsewhere (an SSH local forward to pixyd, `-rtsp-host` for go2rtc on
+  another machine, go2rtc without the bridge) is out of scope until a later
+  iteration (#1 stays open for it). The code for it stays (`-pixyd-url` is a
+  setting, `-rtsp-host` puts go2rtc's IP into stream URIs), but it is
+  unsupported and untested; do not build on it.
 - **Video**: the bridge does not stream itself. go2rtc on the camera host is
   the only reader of pixyd's MJPEG stream and serves it as RTSP; Frigate
   converts it to H.264.
 - **v1 scope**: manual PTZ (continuous, relative, absolute) and presets.
-  Frigate autotracking comes later.
+  Frigate's ONVIF autotracking is not a goal (the camera tracks by itself;
+  Frigate does object detection). `GetStatus` MoveStatus is a travel-time
+  estimate for now; it should come from pixyd's `settled` and target age
+  once NNTin/emeet-pixyd#5 provides them.
+- **Authentication**: WS-Security PasswordDigest only; PasswordText is
+  refused (`wsse.ErrPasswordText`). Frigate 0.18.4 sends Digest unless a
+  camera sets `onvif.tls_insecure`.
 
 ## Safety rules for the camera
 
-- Refuse PTZ while pixyd reports `camera: privacy` or `tracking`. This check
+- Refuse PTZ while pixyd reports `camera: privacy` or `tracking`, gesture
+  control on, or the camera offline. This check
   belongs to the ONVIF PTZ service (`guard` in `internal/onvif/ptz.go`),
   which reads the daemon status before every move and during continuous
   moves; `internal/pixyd` only enforces request limits (device ranges,
-  `TiltSafeMin`, preset names).
+  `TiltSafeMin`, preset names). Moves start from the position pixyd reports,
+  never from the bridge's own idea of it: other things move the head too.
 - Never move tilt to -85° or below (the firmware's tilt-down privacy trap);
   `pixyd.Client.SetTilt` refuses anything below `pixyd.TiltSafeMin` (-84).
 - Never use `preset push` / `preset pull` (hardware slots).

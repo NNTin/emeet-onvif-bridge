@@ -65,6 +65,8 @@ func TestPactProvider(t *testing.T) {
 	}
 
 	d := New(nil)
+	// The verifier reads the whole response; end the live view after a frame.
+	d.SetStreamFrameLimit(1)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

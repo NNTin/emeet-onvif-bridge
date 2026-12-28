@@ -7,7 +7,8 @@ PTZ. Design: [#5](https://github.com/NNTin/emeet-onvif-bridge/issues/5).
 
 > Status: v1. Manual PTZ (continuous, relative, absolute zoom) and presets
 > work from Frigate 0.18.4 on a real PIXY; see [docs/hardware.md](docs/hardware.md)
-> for the measurements. Frigate autotracking comes later.
+> for the measurements. Frigate's ONVIF autotracking is not a goal: the camera
+> tracks by itself, and Frigate's job is object detection on its feed.
 
 ## How it fits together
 
@@ -17,8 +18,10 @@ Frigate ──ONVIF :8000──▶ emeet-onvif-bridge ──HTTP JSON──▶ e
 ```
 
 emeet-pixyd listens on 127.0.0.1 only and has no authentication. The bridge
-normally runs on the same machine; on another machine, point `-pixyd-url` at
-an SSH local forward to the daemon.
+is supported on the emeet-pixyd host only (the Pi the camera is plugged
+into), together with go2rtc. Running it on another machine (an SSH forward
+to pixyd, `-rtsp-host`, go2rtc without the bridge) is out of scope for now
+and untested; see [#1](https://github.com/NNTin/emeet-onvif-bridge/issues/1).
 
 The bridge does not stream video. go2rtc on the camera host is the only
 reader of emeet-pixyd's MJPEG stream (which allows one viewer) and serves it
@@ -32,11 +35,15 @@ they share that one reader.
 - Tilt is never sent below -84° (`pixyd.TiltSafeMin`): at -85° and below the
   firmware's tilt-down privacy trap covers the lens. Enforced in
   `internal/pixyd`.
-- PTZ is refused while emeet-pixyd reports privacy or tracking mode, or the
-  camera offline. The PTZ service (`internal/onvif/ptz.go`) reads the daemon
+- PTZ is refused while emeet-pixyd reports privacy or tracking mode,
+  gesture control on, or the camera offline. The PTZ service (`internal/onvif/ptz.go`) reads the daemon
   status before every move and before every step of a continuous move,
   which then stops. Reading the status and `Stop` always work. Discrete
   moves send only the axes they name.
+- Gesture control, the camera's own tracking, presets stored in the camera
+  and reconnects can move the head without the bridge, so every move starts
+  from the position pixyd reports, a `ContinuousMove` too (also one that
+  changes a running move).
 - The PTZ tilt range ends at -84° too: the absolute Y range starts at
   -0.9333, and relative and continuous moves stop there. `GotoPreset`
   refuses a preset (saved outside the bridge) with a lower tilt.
@@ -50,8 +57,8 @@ printf '%s\n' 'a-dedicated-password' > onvif-password && chmod 600 onvif-passwor
 ./emeet-onvif-bridge -username onvif -password-file onvif-password
 ```
 
-ONVIF endpoints (SOAP 1.2, WS-UsernameToken with PasswordDigest or
-PasswordText): `/onvif/device_service`, `/onvif/media_service` and
+ONVIF endpoints (SOAP 1.2, WS-UsernameToken with PasswordDigest; PasswordText
+is refused with a `NotAuthorized` fault that says so): `/onvif/device_service`, `/onvif/media_service` and
 `/onvif/ptz_service` on the listen port. `GetSystemDateAndTime` is the only operation answered without
 credentials; anything not implemented gets an `ActionNotSupported` fault.
 
@@ -61,7 +68,7 @@ One PTZ node and configuration, in the generic spaces: absolute position
 (pan -1..1 = -150..150°, tilt -0.9333..1 = -84..90°, zoom 0..1 = 100..150%),
 relative translation and continuous velocity (-1..1). Frigate finds the
 features `pt`, `zoom`, `pt-r`, `zoom-r` and `zoom-a`; FOV relative moves
-(`pt-r-fov`, needed for autotracking) are not offered yet.
+(`pt-r-fov`, which only Frigate's autotracking uses) are not offered.
 
 - emeet-pixyd only moves to absolute positions, so `ContinuousMove` is
   emulated: the bridge steps the axes every 150 ms at velocity × the motor
@@ -69,7 +76,10 @@ features `pt`, `zoom`, `pt-r`, `zoom-r` and `zoom-a`; FOV relative moves
   default 10 s).
 - emeet-pixyd does not report whether the motors move. `GetStatus` reports
   `MOVING` while a continuous move runs and for the estimated travel time of
-  a discrete move, from `-pan-speed`, `-tilt-speed` and `-zoom-speed`.
+  a discrete move, from `-pan-speed`, `-tilt-speed` and `-zoom-speed`. This
+  estimate is a stopgap: MoveStatus should come from pixyd's `settled` flag
+  and target age once [NNTin/emeet-pixyd#5](https://github.com/NNTin/emeet-pixyd/issues/5)
+  provides them.
 - Presets are emeet-pixyd's presets (at most 16); the preset token is its
   name (1-32 characters, no whitespace). `SetPreset` without a name picks
   `preset1`, `preset2`, ...; with an existing preset's token it overwrites it.
@@ -84,13 +94,13 @@ to (Frigate's pod has no DNS), unless `-advertise-host` sets one.
 
 | Flag | Environment | Default |
 | --- | --- | --- |
-| `-pixyd-url` | `EMEET_ONVIF_BRIDGE_PIXYD_URL` | `http://127.0.0.1:8090` |
+| `-pixyd-url` | `EMEET_ONVIF_BRIDGE_PIXYD_URL` | `http://127.0.0.1:8090` (another host is out of scope for now, #1) |
 | `-listen` | `EMEET_ONVIF_BRIDGE_LISTEN` | `:8000` |
 | `-username` | `EMEET_ONVIF_BRIDGE_USERNAME` | `onvif` |
 | `-password-file` | `EMEET_ONVIF_BRIDGE_PASSWORD_FILE` | `$CREDENTIALS_DIRECTORY/password` (systemd `LoadCredential=password:...`) |
 | `-advertise-host` | `EMEET_ONVIF_BRIDGE_ADVERTISE_HOST` | the address the client connected to (must be an IP) |
 | `-advertise-port` | `EMEET_ONVIF_BRIDGE_ADVERTISE_PORT` | the port the client connected to |
-| `-rtsp-host` | `EMEET_ONVIF_BRIDGE_RTSP_HOST` | the advertised host; set it to go2rtc's IP when go2rtc runs on another machine than the bridge |
+| `-rtsp-host` | `EMEET_ONVIF_BRIDGE_RTSP_HOST` | the advertised host. For go2rtc on another machine than the bridge; unsupported and untested for now (#1) |
 | `-rtsp-port` | `EMEET_ONVIF_BRIDGE_RTSP_PORT` | `8554` |
 | `-rtsp-path` | `EMEET_ONVIF_BRIDGE_RTSP_PATH` | `pixy` |
 | `-video-width`, `-video-height`, `-video-frame-rate` | `EMEET_ONVIF_BRIDGE_VIDEO_*` | `640`, `360`, `30` (reported in the media profile) |
@@ -137,10 +147,11 @@ go2rtc's API listens on 127.0.0.1:1984; WebRTC, SRTP and RTMP are off, so
 only ONVIF and RTSP are reachable from the network. Restrict them to the LAN
 with the host's firewall rules instead of `openFirewall` where needed.
 
-Bridge on another machine than the camera: keep go2rtc on the camera host
-(this module with the defaults there, or any go2rtc), and on the bridge's
-machine set `pixydUrl` to an SSH local forward, `go2rtc.enable = false`,
-`rtsp.host` to the camera host's IP and, for snapshots, `snapshotSource`.
+Only the module's defaults on the emeet-pixyd host are supported. The
+options for a bridge on another machine than the camera (`pixydUrl` pointing
+at an SSH local forward, `go2rtc.enable = false`, `rtsp.host`) are out of
+scope for now and untested
+([#1](https://github.com/NNTin/emeet-onvif-bridge/issues/1)).
 
 Without NixOS, a go2rtc configuration equivalent to the module's:
 
@@ -185,6 +196,9 @@ Tested with Frigate 0.18.4.
        ffmpeg:
          hwaccel_args: []
    ```
+
+   Leave `onvif.tls_insecure` unset: with it, Frigate sends the password as
+   PasswordText, which the bridge refuses.
 
 4. Restart Frigate. `/api/pixy/ptz/info` then lists the features `pt`,
    `zoom`, `pt-r`, `zoom-r`, `zoom-a` and the presets.

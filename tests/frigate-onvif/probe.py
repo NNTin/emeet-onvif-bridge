@@ -11,9 +11,14 @@ Replays the ONVIF calls Frigate 0.18.4 makes, with the library it pins
   arrows and zoom buttons), AbsoluteMove of the zoom, GotoPreset by the
   lowercased preset name, GetStatus (MoveStatus) and GetServiceCapabilities.
 - The Add camera dialog's probe (frigate/api/camera.py, onvif_probe and
-  _connect_onvif_camera): PasswordDigest first, PasswordText on a fault,
-  GetDeviceInformation, GetProfiles, GetStreamUri (RTP-Unicast over RTSP),
+  _connect_onvif_camera): PasswordDigest first (PasswordText only after a
+  fault, which must not happen), GetDeviceInformation, GetProfiles, GetStreamUri (RTP-Unicast over RTSP),
   and PTZ GetServiceCapabilities, GetPresets, GetConfigurationOptions.
+
+Authentication: Frigate's OnvifController passes encrypt=not
+onvif.tls_insecure (false by default), so it sends PasswordDigest, as the
+library does for encrypt=True. The bridge refuses PasswordText, which the
+probe checks too.
 
 With --pixyd URL (a fake-pixyd), the moves are checked on the fake camera,
 and PTZ is checked to be refused in privacy mode.
@@ -69,6 +74,11 @@ def find_by_key(dictionary, target_key):
     return None
 
 
+def not_authorized(fault):
+    """Whether a zeep Fault has the ter:NotAuthorized subcode (lxml QNames)."""
+    return any(getattr(q, "localname", str(q)).endswith("NotAuthorized") for q in fault.subcodes or [])
+
+
 def check(cond, what):
     print(("ok   " if cond else "FAIL ") + what)
     if not cond:
@@ -77,6 +87,7 @@ def check(cond, what):
 
 async def frigate_init(args, label, **kw):
     """The calls of OnvifController._init_onvif up to the PTZ setup."""
+    kw.setdefault("encrypt", True)  # Frigate: encrypt=not tls_insecure
     cam = camera(args, **kw)
     try:
         await cam.update_xaddrs()
@@ -349,18 +360,20 @@ async def wizard_probe(args, label):
         request.ConfigurationToken = profiles[0].PTZConfiguration.token
         options = await ptz.GetConfigurationOptions(request)
         spaces = options.Spaces.RelativePanTiltTranslationSpace
-        check(not any("TranslationSpaceFov" in s["URI"] for s in spaces), f"{label}: no FOV space (no autotracking in v1)")
+        check(not any("TranslationSpaceFov" in s["URI"] for s in spaces), f"{label}: no FOV space (autotracking is not a goal)")
     finally:
         await cam.close()
 
 
 async def password_text(args, label):
+    """The bridge refuses PasswordText, with the right password too."""
     cam = camera(args, encrypt=False)
     try:
         await cam.update_xaddrs()
-        device = await cam.create_devicemgmt_service()
-        await device.GetDeviceInformation()
-        check(True, f"{label}: PasswordText accepted")
+        check(False, f"{label}: PasswordText refused")
+    except Fault as e:
+        check(not_authorized(e) and "PasswordDigest" in str(e),
+              f"{label}: PasswordText refused with a NotAuthorized fault naming PasswordDigest")
     finally:
         await cam.close()
 
@@ -372,7 +385,7 @@ async def wrong_password(args, label):
             await cam.update_xaddrs()
             check(False, f"{label}: wrong password rejected (encrypt={encrypt})")
         except Fault as e:
-            check("NotAuthorized" in str(e.subcodes) or "authoriz" in str(e).lower(),
+            check(not_authorized(e),
                   f"{label}: wrong password rejected with a fault (encrypt={encrypt})")
         finally:
             await cam.close()

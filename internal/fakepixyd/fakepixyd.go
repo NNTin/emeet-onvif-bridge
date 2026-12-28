@@ -20,14 +20,17 @@ type Daemon struct {
 	mu      sync.Mutex
 	mode    string // idle, tracking, privacy
 	online  bool
+	gesture bool // hand-gesture control on
 	pos     position
 	presets map[string]position
 	spec    []byte
 	moves   []string
 	onMove  func()
 
-	streaming bool // one stream client at a time
-	streams   int
+	streaming   bool // one stream client at a time
+	otherReader bool // the slot is held by a client outside the fake (provider state)
+	streams     int
+	frameLimit  int // frames per stream, 0 for no limit
 }
 
 type position struct {
@@ -54,7 +57,8 @@ func (d *Daemon) Reset() {
 }
 
 func (d *Daemon) reset() {
-	d.mode, d.online = "idle", true
+	d.mode, d.online, d.gesture = "idle", true, false
+	d.otherReader = false
 	d.pos = position{Zoom: 100}
 	d.presets = map[string]position{}
 	d.moves, d.onMove = nil, nil
@@ -69,7 +73,9 @@ var providerStates = map[string]func(*Daemon){
 	"the camera is online and a preset named door exists": func(d *Daemon) {
 		d.presets["door"] = position{Pan: -40, Tilt: 5, Zoom: 120}
 	},
-	"the camera is online and no preset named xyz exists": func(*Daemon) {},
+	"the camera is online and no preset named xyz exists":  func(*Daemon) {},
+	"the camera is online and in privacy mode":             func(d *Daemon) { d.mode = "privacy" },
+	"the camera is online and another client is streaming": func(d *Daemon) { d.otherReader = true },
 }
 
 // ProviderStates returns the names of the pact provider states the fake can
@@ -123,6 +129,17 @@ func (d *Daemon) OnMove(hook func()) {
 	d.onMove = hook
 }
 
+// SetGesture switches hand-gesture control on or off.
+func (d *Daemon) SetGesture(on bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.gesture = on
+}
+
+// SetGestureLocked switches gesture control from an OnMove hook, which runs
+// with the daemon's lock held.
+func (d *Daemon) SetGestureLocked(on bool) { d.gesture = on }
+
 // SetOnline sets whether the camera is connected.
 func (d *Daemon) SetOnline(online bool) {
 	d.mu.Lock()
@@ -155,7 +172,7 @@ func (d *Daemon) status() map[string]any {
 	s := map[string]any{
 		"camera": d.mode, "device": "/dev/video0", "model": "PIXY",
 		"online": d.online, "controllable": d.online, "inCall": false,
-		"auto": "off", "audio": "live", "gesture": false, "version": "fake",
+		"auto": "off", "audio": "live", "gesture": d.gesture, "version": "fake",
 		"degraded": false, "trackMode": "none",
 	}
 	if len(d.presets) > 0 {
@@ -214,10 +231,14 @@ func (d *Daemon) mux() *http.ServeMux {
 		d.SetOnline(r.PathValue("online") == "true")
 		w.WriteHeader(http.StatusNoContent)
 	})
+	m.HandleFunc("POST /fake/gesture/{on}", func(w http.ResponseWriter, r *http.Request) {
+		d.SetGesture(r.PathValue("on") == "true")
+		w.WriteHeader(http.StatusNoContent)
+	})
 	m.HandleFunc("GET /fake/state", func(w http.ResponseWriter, _ *http.Request) {
 		d.mu.Lock()
 		defer d.mu.Unlock()
-		writeJSON(w, 200, map[string]any{"mode": d.mode, "online": d.online, "ptz": d.pos, "moves": append([]string{}, d.moves...)})
+		writeJSON(w, 200, map[string]any{"mode": d.mode, "online": d.online, "gesture": d.gesture, "ptz": d.pos, "moves": append([]string{}, d.moves...)})
 	})
 	m.HandleFunc("GET /api/status", func(w http.ResponseWriter, _ *http.Request) {
 		d.mu.Lock()

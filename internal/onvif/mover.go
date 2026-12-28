@@ -150,7 +150,10 @@ func (m *mover) noteMove(from, to pixyd.Position) {
 
 func seconds(s float64) time.Duration { return time.Duration(s * float64(time.Second)) }
 
-// moving reports the estimated move status of pan/tilt and zoom.
+// moving reports the estimated move status of pan/tilt and zoom. The
+// estimate (travel time from the configured motor speeds) is a stopgap:
+// MoveStatus should come from emeet-pixyd's settled flag and target age once
+// NNTin/emeet-pixyd#5 provides them, and this estimate then goes.
 func (m *mover) moving() (panTilt, zoom bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -188,24 +191,36 @@ func (m *mover) beginDiscrete() (end func()) {
 }
 
 // continuous starts or changes a continuous move. Velocities are generic,
-// -1..1; an axis without a velocity stops. from is the current position.
-func (m *mover) continuous(from pixyd.Position, vel [3]float64, timeout time.Duration) {
+// -1..1; an axis without a velocity stops.
+//
+// The start position is read from emeet-pixyd every time, also when a
+// continuous move is already running: gesture control, the camera's own
+// tracking, presets stored in the camera or a reconnect can move the head
+// without the bridge, so the bridge's own idea of where it is cannot be
+// trusted. The read happens under cmd, so no step is in flight and pixyd
+// reports at least the last commanded position. A running move is replaced
+// by a new run from that position; its old steps go stale.
+func (m *mover) continuous(ctx context.Context, vel [3]float64, timeout time.Duration) error {
 	if timeout <= 0 {
 		timeout = m.opts.DefaultTimeout
+	}
+	m.cmd.Lock()
+	defer m.cmd.Unlock()
+	from, err := m.cam.Position(ctx)
+	if err != nil {
+		return err
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.vel = vel
 	m.deadline = m.now().Add(timeout)
-	if m.running {
-		return
-	}
 	safe := safePosition(from)
 	m.target = [3]float64{float64(safe.Pan), float64(safe.Tilt), float64(safe.Zoom)}
 	m.sent = [3]int{safe.Pan, safe.Tilt, safe.Zoom}
 	m.running = true
 	m.gen++
 	go m.run(m.gen)
+	return nil
 }
 
 func (m *mover) run(gen int) {
@@ -266,7 +281,8 @@ func (m *mover) run(gen int) {
 			cancel()
 			return
 		}
-		// Re-check privacy, tracking and offline before every step.
+		// Re-check privacy, tracking, gesture control and offline
+		// before every step.
 		if err := m.guard(ctx); err != nil {
 			m.cmd.Unlock()
 			cancel()

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -253,5 +254,48 @@ func TestCompatibilityOldDaemon(t *testing.T) {
 	}
 	if rep.SpecAvailable || rep.OK() || !strings.Contains(rep.String(), "v0.7.0") {
 		t.Errorf("report = %+v", rep)
+	}
+}
+
+func TestOpenStream(t *testing.T) {
+	_, c := newFake(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "multipart/x-mixed-replace; boundary=frame")
+		io.WriteString(w, "--frame\r\nContent-Type: image/jpeg\r\n\r\n")
+	})
+	s, err := c.OpenStream(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Body.Close()
+	if s.ContentType != "multipart/x-mixed-replace; boundary=frame" {
+		t.Errorf("content type %q", s.ContentType)
+	}
+}
+
+func TestOpenStreamWrongContentType(t *testing.T) {
+	_, c := newFake(t, func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, "text/html", "<html></html>")
+	})
+	if _, err := c.OpenStream(context.Background()); !HasCode(err, "bridge.unexpected_response") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+// Every stream refusal is a 503 *Error with its code, also the codes the
+// provider spec does not list (stream.no_first_frame, stream.retry_cooldown)
+// and codes pixyd may add later.
+func TestOpenStreamRefusals(t *testing.T) {
+	for _, code := range append(slices.Clone(StreamRefusalCodes), "stream.something_new") {
+		t.Run(code, func(t *testing.T) {
+			_, c := newFake(t, func(w http.ResponseWriter, r *http.Request) {
+				writeJSON(w, 503, "application/problem+json",
+					`{"title":"Service Unavailable","status":503,"detail":"no","code":"`+code+`","family":"transient"}`)
+			})
+			_, err := c.OpenStream(context.Background())
+			var pe *Error
+			if !errors.As(err, &pe) || pe.HTTPStatus != 503 || pe.Code != code {
+				t.Errorf("err = %v, want a 503 with %s", err, code)
+			}
+		})
 	}
 }

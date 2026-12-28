@@ -554,6 +554,13 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /api/status (the `GetStatus` operationId).
 	GetStatus(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetStream Stream the live view
+	//
+	// A Motion-JPEG stream of the live view, one connection at a time. Answers 503 with `stream.in_use` while another client streams, `stream.privacy` while privacy is the intent, `stream.no_device` while the camera is offline and `stream.ffmpeg_missing` when ffmpeg is not installed.
+	//
+	// Corresponds with GET /api/stream (the `GetStream` operationId).
+	GetStream(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 }
 
 // CenterCamera Move every axis to its home position
@@ -796,6 +803,23 @@ func (c *Client) SetZoom(ctx context.Context, body SetZoomJSONRequestBody, reqEd
 // Corresponds with GET /api/status (the `GetStatus` operationId).
 func (c *Client) GetStatus(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetStatusRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetStream Stream the live view
+//
+// A Motion-JPEG stream of the live view, one connection at a time. Answers 503 with `stream.in_use` while another client streams, `stream.privacy` while privacy is the intent, `stream.no_device` while the camera is offline and `stream.ffmpeg_missing` when ffmpeg is not installed.
+//
+// Corresponds with GET /api/stream (the `GetStream` operationId).
+func (c *Client) GetStream(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetStreamRequest(c.Server)
 	if err != nil {
 		return nil, err
 	}
@@ -1163,6 +1187,33 @@ func NewGetStatusRequest(server string) (*http.Request, error) {
 	return req, nil
 }
 
+// NewGetStreamRequest constructs an http.Request for the GetStream method
+func NewGetStreamRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/api/stream"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 func (c *Client) applyEditors(ctx context.Context, req *http.Request, additionalEditors []RequestEditorFn) error {
 	for _, r := range c.RequestEditors {
 		if err := r(ctx, req); err != nil {
@@ -1332,6 +1383,15 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /api/status (the `GetStatus` operationId).
 	GetStatusWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetStatusResponse, error)
+
+	// GetStreamWithResponse Stream the live view
+	//
+	// A Motion-JPEG stream of the live view, one connection at a time. Answers 503 with `stream.in_use` while another client streams, `stream.privacy` while privacy is the intent, `stream.no_device` while the camera is offline and `stream.ffmpeg_missing` when ffmpeg is not installed.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /api/stream (the `GetStream` operationId).
+	GetStreamWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetStreamResponse, error)
 }
 
 type CenterCameraResponse struct {
@@ -2037,6 +2097,47 @@ func (r GetStatusResponse) ContentType() string {
 	return ""
 }
 
+type GetStreamResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// ApplicationproblemJSON503 the response for an HTTP 503 `application/problem+json` response
+	ApplicationproblemJSON503 *Problem
+}
+
+// GetApplicationproblemJSON503 returns the response for an HTTP 503 `application/problem+json` response
+func (r GetStreamResponse) GetApplicationproblemJSON503() *Problem {
+	return r.ApplicationproblemJSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r GetStreamResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetStreamResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetStreamResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetStreamResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 // CenterCameraWithResponse Move every axis to its home position
 //
 // Moves pan and tilt to 0 and zoom to the wide end, and answers with the position the camera reports afterwards. Stops tracking first if it is active.
@@ -2245,6 +2346,21 @@ func (c *ClientWithResponses) GetStatusWithResponse(ctx context.Context, reqEdit
 		return nil, err
 	}
 	return ParseGetStatusResponse(rsp)
+}
+
+// GetStreamWithResponse Stream the live view
+//
+// A Motion-JPEG stream of the live view, one connection at a time. Answers 503 with `stream.in_use` while another client streams, `stream.privacy` while privacy is the intent, `stream.no_device` while the camera is offline and `stream.ffmpeg_missing` when ffmpeg is not installed.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /api/stream (the `GetStream` operationId).
+func (c *ClientWithResponses) GetStreamWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetStreamResponse, error) {
+	rsp, err := c.GetStream(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetStreamResponse(rsp)
 }
 
 // ParseCenterCameraResponse parses an HTTP response from a CenterCameraWithResponse call
@@ -2779,6 +2895,32 @@ func ParseGetStatusResponse(rsp *http.Response) (*GetStatusResponse, error) {
 			return nil, err
 		}
 		response.ApplicationproblemJSON500 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetStreamResponse parses an HTTP response from a GetStreamWithResponse call
+func ParseGetStreamResponse(rsp *http.Response) (*GetStreamResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetStreamResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON503 = &dest
 
 	}
 

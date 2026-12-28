@@ -45,10 +45,14 @@ type UsernameToken struct {
 }
 
 // Errors returned by Verify. They are deliberately coarse: the client gets
-// one "not authorized" answer whatever went wrong.
+// one "not authorized" answer whatever went wrong with the credentials.
+// ErrPasswordText is the exception: it names the refused password type, so a
+// client knows to switch to PasswordDigest; it says nothing about whether
+// the user name or password were right, because they are not checked.
 var (
-	ErrMissing  = errors.New("no UsernameToken")
-	ErrRejected = errors.New("UsernameToken rejected")
+	ErrMissing      = errors.New("no UsernameToken")
+	ErrRejected     = errors.New("UsernameToken rejected")
+	ErrPasswordText = errors.New("PasswordText is refused; send a PasswordDigest UsernameToken")
 )
 
 // Credentials are the one user the bridge accepts.
@@ -83,10 +87,12 @@ func NewVerifier(creds Credentials, now func() time.Time) *Verifier {
 	return &Verifier{creds: creds, window: DefaultWindow, now: now, nonces: map[string]time.Time{}}
 }
 
-// Verify checks a token. PasswordDigest tokens need a nonce and a Created
-// time within the window, and a nonce is accepted once. PasswordText tokens
-// (or tokens without a type) compare the password itself; a Created time, if
-// present, must be within the window too.
+// Verify checks a token. Only PasswordDigest is accepted: it needs a nonce
+// and a Created time within the window, and a nonce is accepted once.
+// PasswordText tokens (and tokens without a type, which mean PasswordText)
+// carry the password in the clear and are refused with ErrPasswordText
+// before anything is compared. Frigate's ONVIF client (onvif-zeep-async)
+// sends PasswordDigest unless its camera sets onvif.tls_insecure.
 func (v *Verifier) Verify(t *UsernameToken) error {
 	if t == nil {
 		return ErrMissing
@@ -125,16 +131,7 @@ func (v *Verifier) Verify(t *UsernameToken) error {
 		}
 		return nil
 	case typ == "" || strings.HasSuffix(typ, "#PasswordText"):
-		if created := strings.TrimSpace(t.Created); created != "" {
-			at, ok := parseTime(created)
-			if !ok || !v.inWindow(at, now) {
-				return ErrRejected
-			}
-		}
-		if !userOK || !equal(password, v.creds.Password) {
-			return ErrRejected
-		}
-		return nil
+		return ErrPasswordText
 	default:
 		return ErrRejected
 	}

@@ -172,9 +172,9 @@ in
       type = types.str;
       default = "http://127.0.0.1:8090";
       description = ''
-        emeet-pixyd's base URL. On another machine than the daemon, point it
-        at an SSH local forward (and usually disable go2rtc here, see
-        `go2rtc.enable` and `rtsp.host`).
+        emeet-pixyd's base URL. Only the default, on the emeet-pixyd host, is
+        supported; another machine (an SSH local forward) is out of scope
+        for now and untested (emeet-onvif-bridge#1).
       '';
     };
 
@@ -231,7 +231,9 @@ in
         default = null;
         description = ''
           IP address of go2rtc in stream URIs, when it runs on another
-          machine than the bridge. Null: the advertised host.
+          machine than the bridge. Null: the advertised host. go2rtc on
+          another machine is out of scope for now and untested
+          (emeet-onvif-bridge#1); leave this null.
         '';
       };
       listenAddress = mkOption {

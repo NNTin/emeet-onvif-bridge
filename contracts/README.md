@@ -2,7 +2,8 @@
 
 The bridge is the **consumer** of emeet-pixyd's HTTP JSON API; emeet-pixyd is
 the **provider**. The contract is consumer-driven: it holds only what the
-bridge sends and reads.
+bridge sends and reads, plus `GET /api/stream`, which go2rtc reads the live
+view from in the deployment (see [The live view](#the-live-view)).
 
 | Path | What it is |
 | --- | --- |
@@ -59,6 +60,11 @@ There is no Pact broker.
 | the camera is offline | reset, then the camera is disconnected |
 | the camera is online and a preset named door exists | reset, then preset `door` at pan -40, tilt 5, zoom 120 |
 | the camera is online and no preset named xyz exists | reset |
+| the camera is online and in privacy mode | reset, then the mode is `privacy` |
+| the camera is online and another client is streaming | reset, then the only stream slot is marked as taken |
+
+For the verification, fake-pixyd ends every live view after one frame
+(`SetStreamFrameLimit`), because the verifier reads the whole response.
 
 A consumer test with a new state needs a matching entry in `providerStates`,
 and an entry in `verifiedStates` or `skippedStates` in
@@ -67,31 +73,53 @@ and an entry in `verifiedStates` or `skippedStates` in
 ### Real emeet-pixyd build versus fake-pixyd
 
 Without a camera, emeet-pixyd reports the camera offline (`online: false`,
-`camera: privacy`, health 503) and answers position reads, moves, center and
-preset saves with `device.not_found` (503). Only the state "the camera is
-offline" is therefore reachable on a real build in CI.
+`camera: privacy`, health 503), answers position reads, moves, center and
+preset saves with `device.not_found` (503) and the live view with
+`stream.no_device` (503; the stream checks the device before privacy). Only
+the state "the camera is offline" is therefore reachable on a real build in
+CI.
 
 | Interactions | Real build | fake-pixyd |
 | --- | --- | --- |
-| the camera is offline: health probe (503), daemon status (`online: false`), pan move (503 `device.not_found`) | verified | verified |
-| the camera is online and idle: health, status, position, center, absolute pan, tilt and zoom | skipped: need a connected camera | verified |
+| the camera is offline: health probe (503), daemon status (`online: false`), pan move (503 `device.not_found`), live view (503 `stream.no_device`) | verified | verified |
+| the camera is online and idle: health, status, position, center, absolute pan, tilt and zoom, live view (200 `multipart/x-mixed-replace`) | skipped: need a connected camera | verified |
+| the camera is online and in privacy mode: live view (503 `stream.privacy`) | skipped: without a camera the stream answers `stream.no_device` first | verified |
+| the camera is online and another client is streaming: live view (503 `stream.in_use`) | skipped: without a camera no stream holds the slot | verified |
 | the camera is online and a preset named door exists: list, save, load, delete | skipped: a preset cannot be saved without a camera, and the state says online | verified |
 | the camera is online and no preset named xyz exists: load xyz (404) | skipped: the state says online; pixyd without a camera is offline | verified |
 
 The skipped interactions are listed by name as skipped subtests in the test
 output (`go test -v`).
 
+### The live view
+
+`GET /api/stream` (operation `getStream`) is read by go2rtc, not by the
+bridge, but the deployment depends on it, so it is in
+`pixyd.RequiredOperations` and the pact. The bridge's `Client.OpenStream`
+sends the same request for the consumer tests. The contract holds the
+status and the content type, not the frames:
+
+- 200 with `Content-Type: multipart/x-mixed-replace; boundary=frame`. The
+  value is matched exactly: Pact compares `Content-Type` as a media type with
+  its parameters and fails a regex matcher on it even for an equal value.
+- 503 with a problem body and the code `stream.no_device` (camera offline),
+  `stream.privacy` (privacy mode) or `stream.in_use` (another client holds
+  the only slot).
+
+pixyd can also refuse with `stream.ffmpeg_missing`, `stream.no_first_frame`
+and, on newer builds, `stream.retry_cooldown` (see the quirks below). The
+consumer treats every 503 the same way, whatever the code: the stream is
+unavailable for now. go2rtc logs the failed source and opens it again on the
+next consumer request, and Frigate's ffmpeg reconnects to go2rtc; nothing in
+the bridge depends on the stream. `pixyd.StreamRefusalCodes` lists the known
+codes, and `TestOpenStreamRefusals` checks the client returns each of them,
+and an unknown one, as a 503 error with its code.
+
 ### Outside the pact
 
-The pact covers only the JSON calls of the bridge's pixyd client
-(`pixyd.RequiredOperations`). The video endpoints are not in it:
-
-- `GET /api/stream` (MJPEG) is read by go2rtc in the deployment, not by the
-  bridge, so neither the consumer tests nor the provider verification check
-  it. fake-pixyd serves synthetic frames there for the integration tests.
-- Snapshots come from go2rtc's frame endpoint by default. When
-  `-snapshot-source` points at pixyd's `GET /api/snapshot` instead, the
-  bridge only passes the image through; that call is not in the pact either.
+Snapshots come from go2rtc's frame endpoint by default. When
+`-snapshot-source` points at pixyd's `GET /api/snapshot` instead, the bridge
+only passes the image through; that call is not in the pact.
 
 ## Updating the pinned spec
 
@@ -114,3 +142,11 @@ and update the commit above and in `provider/emeet-pixyd.rev`, then run
   validating.
 - The 503 response of `GET /api/health` is declared with the `Health` schema
   (which is what the daemon sends), but its example is a problem-details body.
+- `GET /api/stream` describes four 503 codes (`stream.in_use`,
+  `stream.privacy`, `stream.no_device`, `stream.ffmpeg_missing`), but the
+  daemon's code returns more: `stream.no_first_frame` when ffmpeg writes no
+  frame in time (at the pinned commit), `stream.retry_cooldown` for a request
+  inside the 1 s spawn cooldown (on master, not yet at the pinned commit),
+  and `stream.not_supported`, `stream.pipe_error` and `stream.start_error`
+  for internal failures. The spec's `Problem` schema leaves `code` open, so
+  the pact stays valid; the consumer must not assume the list is complete.
