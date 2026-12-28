@@ -377,6 +377,7 @@ in
       after = [ "network.target" ];
       serviceConfig = hardening // bindCaps cfg.rtsp.port // {
         ExecStart = go2rtcStart;
+        SyslogIdentifier = "go2rtc";
         RuntimeDirectory = "emeet-onvif-bridge-go2rtc";
       };
     };
