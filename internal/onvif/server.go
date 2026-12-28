@@ -1,11 +1,12 @@
 // Package onvif implements the ONVIF services the bridge offers: Device and
-// Media (ver10), and PTZ (ver20, step 3). Only the operations Frigate and
+// Media (ver10), PTZ (ver20) and the snapshot endpoint. Only the operations Frigate and
 // common ONVIF clients use are implemented; anything else is answered with
 // an ActionNotSupported fault.
 package onvif
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/xml"
 	"errors"
 	"io"
@@ -25,8 +26,7 @@ import (
 const (
 	DevicePath = "/onvif/device_service"
 	MediaPath  = "/onvif/media_service"
-	// SnapshotPath is where GetSnapshotUri points; the snapshot itself is
-	// served from step 4 (#9) on.
+	// SnapshotPath is where GetSnapshotUri points by default.
 	SnapshotPath = "/onvif/snapshot.jpg"
 )
 
@@ -66,6 +66,10 @@ type Options struct {
 	RTSPPort     int    // port of the RTSP server (go2rtc)
 	RTSPPath     string // stream path on the RTSP server, without leading slash
 	SnapshotPath string // HTTP path of the snapshot on the ONVIF port
+	// SnapshotSource is the URL one JPEG frame is fetched from for each
+	// snapshot request, normally go2rtc's frame endpoint on loopback.
+	// Empty: no snapshots (GetSnapshotUri is not offered).
+	SnapshotSource string
 
 	Video Video
 
@@ -116,6 +120,9 @@ type Server struct {
 	// profile (the PTZ service adds its PTZConfiguration).
 	profileExtras []func() soap.Node
 	ptz           *ptzService
+
+	nonceKey       []byte // signs HTTP Digest nonces
+	snapshotClient *http.Client
 }
 
 // New returns a server with the Device and Media services, and the PTZ
@@ -148,6 +155,18 @@ func New(opts Options) (*Server, error) {
 		now:      opts.Now,
 		ops:      map[xml.Name]operation{},
 	}
+	s.nonceKey = make([]byte, 32)
+	if _, err := rand.Read(s.nonceKey); err != nil {
+		return nil, err
+	}
+	s.snapshotClient = &http.Client{
+		Timeout: snapshotTimeout,
+		// The source is a fixed loopback URL; do not follow it elsewhere.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	if opts.SnapshotSource != "" && opts.SnapshotPath == "" {
+		s.opts.SnapshotPath = SnapshotPath
+	}
 	s.registerDevice()
 	s.registerMedia()
 	if opts.Pixyd != nil {
@@ -165,6 +184,9 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	for _, svc := range s.services {
 		mux.HandleFunc(svc.path, s.serveSOAP)
+	}
+	if s.snapshots() {
+		mux.HandleFunc("GET "+s.opts.SnapshotPath, s.serveSnapshot)
 	}
 	return mux
 }
@@ -274,3 +296,6 @@ func (c *call) localIP() net.IP {
 	}
 	return nil
 }
+
+// snapshots reports whether the snapshot endpoint is offered.
+func (s *Server) snapshots() bool { return s.opts.SnapshotSource != "" }

@@ -5,10 +5,10 @@ An ONVIF-compatible front end for an EMEET PIXY camera driven by
 [Frigate](https://frigate.video) can add the camera and control it with ONVIF
 PTZ. Design: [#5](https://github.com/NNTin/emeet-onvif-bridge/issues/5).
 
-> Status: work in progress. Steps 1 to 3 of 5 are in place: the pixyd
-> client with its consumer contract, the ONVIF Device and Media services
-> with WS-UsernameToken authentication, and the ONVIF PTZ service. The
-> RTSP stream (go2rtc) and the NixOS module follow in step 4.
+> Status: work in progress. Steps 1 to 4 of 5 are in place: the pixyd
+> client with its consumer contract, the ONVIF Device, Media and PTZ
+> services, snapshots, go2rtc for RTSP, and the NixOS module. Step 5 is the
+> hardware session and adding the camera in Frigate.
 
 ## How it fits together
 
@@ -20,6 +20,13 @@ Frigate ──ONVIF :8000──▶ emeet-onvif-bridge ──HTTP JSON──▶ e
 emeet-pixyd listens on 127.0.0.1 only and has no authentication. The bridge
 normally runs on the same machine; on another machine, point `-pixyd-url` at
 an SSH local forward to the daemon.
+
+The bridge does not stream video. go2rtc on the camera host is the only
+reader of emeet-pixyd's MJPEG stream (which allows one viewer) and serves it
+as MJPEG over RTSP, without re-encoding; Frigate converts it to H.264. go2rtc
+reads the stream only while a client watches, and pixyd refuses it in
+privacy mode. Snapshots come from go2rtc's frame endpoint on loopback, so
+they share that one reader.
 
 ## Safety
 
@@ -71,7 +78,7 @@ features `pt`, `zoom`, `pt-r`, `zoom-r` and `zoom-a`; FOV relative moves
 
 Use credentials dedicated to the bridge: Frigate's Add camera dialog puts
 them into the stream URL, which ends up in Frigate's log. The same user and
-password protect the RTSP stream (step 4).
+password protect the RTSP stream and the snapshots.
 
 Service addresses and stream URIs carry the IP address the client connected
 to (Frigate's pod has no DNS), unless `-advertise-host` sets one.
@@ -90,11 +97,62 @@ to (Frigate's pod has no DNS), unless `-advertise-host` sets one.
 | `-video-width`, `-video-height`, `-video-frame-rate` | `EMEET_ONVIF_BRIDGE_VIDEO_*` | `640`, `360`, `30` (reported in the media profile) |
 | `-pan-speed`, `-tilt-speed` | `EMEET_ONVIF_BRIDGE_PAN_SPEED`, `..._TILT_SPEED` | `60`, `45` degrees per second (estimates) |
 | `-zoom-speed` | `EMEET_ONVIF_BRIDGE_ZOOM_SPEED` | `20` zoom percent per second (estimate) |
+| `-snapshot-source` | `EMEET_ONVIF_BRIDGE_SNAPSHOT_SOURCE` | `http://127.0.0.1:1984/api/frame.jpeg?src=RTSP_PATH` (go2rtc); `off` disables snapshots |
 | `-log-level` | `EMEET_ONVIF_BRIDGE_LOG_LEVEL` | `info` |
 
 The password is only read from a file, never from a flag or an environment
 variable. Surrounding whitespace (such as the final line break) is ignored,
 both in the file and in the credentials clients send.
+
+### Snapshots
+
+`GetSnapshotUri` points at `/onvif/snapshot.jpg` on the ONVIF port. It needs
+HTTP Digest (MD5 or SHA-256, what onvif-zeep-async uses) or Basic
+authentication with the ONVIF credentials, answers 503 in privacy mode or
+while the camera is offline, and fetches one frame from the snapshot source
+for each request.
+
+## NixOS
+
+The flake provides the packages and the module `services.emeet-onvif-bridge`,
+which runs the bridge and go2rtc as two hardened systemd services (dynamic
+users, read-only system, no capabilities). Both get the password through
+systemd's `LoadCredential`; it is never in the Nix store, a unit file or a
+command line.
+
+```nix
+{
+  inputs.emeet-onvif-bridge.url = "github:NNTin/emeet-onvif-bridge";
+
+  # in the camera host's configuration:
+  imports = [ inputs.emeet-onvif-bridge.nixosModules.default ];
+  services.emeet-onvif-bridge = {
+    enable = true;
+    passwordFile = "/run/secrets/emeet-onvif-bridge"; # outside the store
+    openFirewall = true; # TCP 8000 (ONVIF, snapshots) and 8554 (RTSP)
+  };
+}
+```
+
+go2rtc's API listens on 127.0.0.1:1984; WebRTC, SRTP and RTMP are off, so
+only ONVIF and RTSP are reachable from the network. Restrict them to the LAN
+with the host's firewall rules instead of `openFirewall` where needed.
+
+Bridge on another machine than the camera: keep go2rtc on the camera host
+(this module with the defaults there, or any go2rtc), and on the bridge's
+machine set `pixydUrl` to an SSH local forward, `go2rtc.enable = false`,
+`rtsp.host` to the camera host's IP and, for snapshots, `snapshotSource`.
+
+Without NixOS, a go2rtc configuration equivalent to the module's:
+
+```yaml
+api: { listen: "127.0.0.1:1984" }
+rtsp: { listen: ":8554", username: onvif, password: "the bridge password" }
+webrtc: { listen: "" }
+srtp: { listen: "" }
+streams:
+  pixy: http://127.0.0.1:8090/api/stream
+```
 
 ## Development
 
@@ -105,6 +163,7 @@ go test -tags pact ./internal/pixyd/       # consumer contract tests (cgo + libp
 scripts/verify-contract.sh                 # pact against the pinned provider spec
 tests/frigate-onvif/run.sh                 # Frigate's ONVIF library against the bridge (uv or onvif-zeep-async)
 go run ./cmd/fake-pixyd                    # an in-memory emeet-pixyd for local runs (test control under /fake/)
+nix flake check -L                         # Nix packages and the NixOS VM test (module, go2rtc, fake-pixyd)
 ```
 
 See [contracts/README.md](contracts/README.md) for the contract tests and

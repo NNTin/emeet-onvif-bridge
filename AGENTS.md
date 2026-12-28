@@ -54,7 +54,11 @@ go generate ./...                                   # pixyd client
 go test -tags pact ./internal/pixyd/                # needs cgo + libpact_ffi
 scripts/verify-contract.sh                          # needs node + jq
 tests/frigate-onvif/run.sh                          # needs uv, or python3 with onvif-zeep-async 4.0
+nix flake check -L                                  # packages + NixOS VM test (needs KVM)
 ```
+
+After a change to `go.mod` or `go.sum`, update `nix/vendor-hash.nix` (the
+CI nix job prints the right hash when it is stale).
 
 `tests/frigate-onvif/probe.py` replays the ONVIF calls of Frigate 0.18.4
 (`frigate/ptz/onvif.py`, the Add camera probe in `frigate/api/camera.py`)

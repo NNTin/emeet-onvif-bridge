@@ -2,7 +2,8 @@
 // API, for tests and local development without a camera. It implements the
 // operations the bridge uses (pixyd.RequiredOperations) with the provider's
 // response shapes; the consumer contract tests keep the bridge honest
-// against the real provider spec.
+// against the real provider spec. It also serves /api/stream and
+// /api/snapshot with synthetic frames, for go2rtc in integration tests.
 package fakepixyd
 
 import (
@@ -23,6 +24,9 @@ type Daemon struct {
 	spec    []byte
 	moves   []string
 	onMove  func()
+
+	streaming bool // one stream client at a time
+	streams   int
 }
 
 type position struct {
@@ -138,6 +142,8 @@ func (d *Daemon) mux() *http.ServeMux {
 		w.Header().Set("Content-Type", "application/json")
 		w.Write(d.spec)
 	})
+	m.HandleFunc("GET /api/stream", d.serveStream)
+	m.HandleFunc("GET /api/snapshot", d.serveSnapshot)
 	// Test control, not part of emeet-pixyd's API.
 	m.HandleFunc("POST /fake/mode/{mode}", func(w http.ResponseWriter, r *http.Request) {
 		switch mode := r.PathValue("mode"); mode {

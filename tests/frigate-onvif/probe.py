@@ -320,6 +320,11 @@ async def wizard_probe(args, label):
         check(uri == f"rtsp://{args.host}:8554/pixy", f"{label}: stream URI {uri}")
         snap = (await media.GetSnapshotUri({"ProfileToken": profiles[0].token})).Uri
         check(snap.startswith(f"http://{args.host}:{args.port}/"), f"{label}: snapshot URI {snap}")
+        # The library's snapshot fetch: HTTP Digest, or Basic on request.
+        for basic in (False, True):
+            img = await cam.get_snapshot(profiles[0].token, basic_auth=basic)
+            check(img is not None and img[:2] == b"\xff\xd8",
+                  f"{label}: snapshot JPEG with {'Basic' if basic else 'Digest'} ({len(img or b'')} bytes)")
 
         caps = await device.GetCapabilities({"Category": "All"})
         check(caps.Media is not None and caps.Device is not None, f"{label}: capabilities")

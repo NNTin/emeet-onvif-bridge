@@ -29,7 +29,8 @@ chmod 600 "$tmp/password"
 "$tmp/fake-pixyd" -listen "127.0.0.1:$pixyd_port" -spec "$root/contracts/provider/emeet-pixyd.openapi.json" >"$tmp/fake-pixyd.log" 2>&1 &
 pids="$pids $!"
 "$tmp/bridge" run -listen "127.0.0.1:$onvif_port" -pixyd-url "http://127.0.0.1:$pixyd_port" \
-	-username "$user" -password-file "$tmp/password" -log-level debug >"$tmp/bridge.log" 2>&1 &
+	-username "$user" -password-file "$tmp/password" -log-level debug \
+	-snapshot-source "http://127.0.0.1:$pixyd_port/api/snapshot" >"$tmp/bridge.log" 2>&1 &
 pids="$pids $!"
 
 i=0

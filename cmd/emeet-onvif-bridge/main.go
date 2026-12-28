@@ -92,19 +92,20 @@ func serve(ctx context.Context, cfg config.Config, getenv func(string) string, c
 	}
 	hostname, _ := os.Hostname()
 	onvifSrv, err := onvif.New(onvif.Options{
-		Credentials:   wsse.Credentials{Username: cfg.Username, Password: password},
-		AdvertiseHost: cfg.AdvertiseHost,
-		AdvertisePort: cfg.AdvertisePort,
-		RTSPHost:      cfg.RTSPHost,
-		RTSPPort:      cfg.RTSPPort,
-		RTSPPath:      cfg.RTSPPath,
-		SnapshotPath:  onvif.SnapshotPath,
-		Video:         onvif.Video{Width: cfg.VideoWidth, Height: cfg.VideoHeight, FrameRate: cfg.VideoFrameRate},
-		Pixyd:         client,
-		PTZ:           onvif.PTZOptions{PanSpeed: cfg.PanSpeed, TiltSpeed: cfg.TiltSpeed, ZoomSpeed: cfg.ZoomSpeed},
-		Hostname:      hostname,
-		BridgeVersion: version,
-		Log:           log,
+		Credentials:    wsse.Credentials{Username: cfg.Username, Password: password},
+		AdvertiseHost:  cfg.AdvertiseHost,
+		AdvertisePort:  cfg.AdvertisePort,
+		RTSPHost:       cfg.RTSPHost,
+		RTSPPort:       cfg.RTSPPort,
+		RTSPPath:       cfg.RTSPPath,
+		SnapshotPath:   onvif.SnapshotPath,
+		SnapshotSource: cfg.SnapshotSource,
+		Video:          onvif.Video{Width: cfg.VideoWidth, Height: cfg.VideoHeight, FrameRate: cfg.VideoFrameRate},
+		Pixyd:          client,
+		PTZ:            onvif.PTZOptions{PanSpeed: cfg.PanSpeed, TiltSpeed: cfg.TiltSpeed, ZoomSpeed: cfg.ZoomSpeed},
+		Hostname:       hostname,
+		BridgeVersion:  version,
+		Log:            log,
 	})
 	if err != nil {
 		return err
