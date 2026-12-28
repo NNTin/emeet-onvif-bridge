@@ -1,6 +1,7 @@
 name: Contract against latest emeet-pixyd
 
-# Checks the committed pact against the newest published emeet-pixyd specs,
+# Checks the committed pact against the newest published emeet-pixyd specs
+# and against builds of the newest emeet-pixyd masters (without a camera),
 # so provider changes that would break the bridge show up early. It does not
 # run on pull requests: provider drift is not the pull request's fault.
 on:
@@ -30,3 +31,38 @@ jobs:
           cache-dependency-path: tools/contract/package-lock.json
       - name: Pact against ${{ matrix.provider }} master
         run: scripts/verify-contract.sh "https://raw.githubusercontent.com/${{ matrix.provider }}/master/website/public/openapi.json"
+
+  provider-real:
+    name: Pact against a ${{ matrix.provider }} master build
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        provider:
+          - NNTin/emeet-pixyd
+          - LarsArtmann/emeet-pixyd
+    env:
+      PACT_GO_VERSION: v2.9.2
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ matrix.provider }}
+          ref: master
+          path: emeet-pixyd-src
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: emeet-pixyd-src/go.mod
+          cache-dependency-path: |
+            go.sum
+            emeet-pixyd-src/go.sum
+      - name: Install the Pact FFI library
+        run: |
+          go install github.com/pact-foundation/pact-go/v2@"${PACT_GO_VERSION}"
+          mkdir -p "$RUNNER_TEMP/pact"
+          "$(go env GOPATH)/bin/pact-go" -l INFO install --libDir "$RUNNER_TEMP/pact"
+          echo "CGO_LDFLAGS=-L$RUNNER_TEMP/pact" >>"$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$RUNNER_TEMP/pact" >>"$GITHUB_ENV"
+      - name: Verify the committed pact against ${{ matrix.provider }} master, without a camera
+        run: scripts/verify-real-pixyd.sh emeet-pixyd-src

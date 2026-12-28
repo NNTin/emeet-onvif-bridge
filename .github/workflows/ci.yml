@@ -96,6 +96,39 @@ jobs:
           CGO_ENABLED: "1"
         run: go test -tags pact -count=1 -run TestPactProvider ./internal/fakepixyd/
 
+  provider-real:
+    name: Pact against a real emeet-pixyd build without a camera
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Pinned emeet-pixyd commit
+        id: rev
+        run: echo "sha=$(tr -d '[:space:]' <contracts/provider/emeet-pixyd.rev)" >>"$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+        with:
+          repository: NNTin/emeet-pixyd
+          ref: ${{ steps.rev.outputs.sha }}
+          path: emeet-pixyd-src
+          persist-credentials: false
+      # emeet-pixyd may need a newer Go than the bridge; that one builds both.
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: emeet-pixyd-src/go.mod
+          cache-dependency-path: |
+            go.sum
+            emeet-pixyd-src/go.sum
+      - name: Install the Pact FFI library
+        run: |
+          go install github.com/pact-foundation/pact-go/v2@"${PACT_GO_VERSION}"
+          mkdir -p "$RUNNER_TEMP/pact"
+          "$(go env GOPATH)/bin/pact-go" -l INFO install --libDir "$RUNNER_TEMP/pact"
+          echo "CGO_LDFLAGS=-L$RUNNER_TEMP/pact" >>"$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$RUNNER_TEMP/pact" >>"$GITHUB_ENV"
+      # Only the interactions in the state "the camera is offline"; the test
+      # lists the others as skipped (see contracts/README.md).
+      - name: Verify the committed pact against emeet-pixyd ${{ steps.rev.outputs.sha }}
+        run: scripts/verify-real-pixyd.sh emeet-pixyd-src
+
   frigate-onvif:
     name: Frigate ONVIF client (onvif-zeep-async 4.0)
     runs-on: ubuntu-24.04

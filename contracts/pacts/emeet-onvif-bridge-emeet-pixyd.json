@@ -410,6 +410,153 @@
       }
     },
     {
+      "description": "a request for the daemon status while the camera is offline",
+      "providerStates": [
+        {
+          "name": "the camera is offline"
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "path": "/api/status"
+      },
+      "response": {
+        "body": {
+          "audio": "live",
+          "auto": "off",
+          "camera": "privacy",
+          "controllable": false,
+          "degraded": false,
+          "device": "/dev/video0",
+          "gesture": false,
+          "inCall": false,
+          "model": "PIXY",
+          "online": false,
+          "trackMode": "none",
+          "version": "dev"
+        },
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "matchingRules": {
+          "body": {
+            "$.audio": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^(nc|live|original)$"
+                }
+              ]
+            },
+            "$.auto": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^(off|full|tracking-only|privacy-only)$"
+                }
+              ]
+            },
+            "$.camera": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^(idle|tracking|privacy)$"
+                }
+              ]
+            },
+            "$.controllable": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.degraded": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.device": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.gesture": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.inCall": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.model": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.online": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.trackMode": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^(none|face|halfbody|fullbody)$"
+                }
+              ]
+            },
+            "$.version": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^application/json"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      }
+    },
+    {
       "description": "a request for the saved presets",
       "providerStates": [
         {

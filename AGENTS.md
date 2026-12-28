@@ -53,6 +53,7 @@ go vet ./...
 go generate ./...                                   # pixyd client
 go test -tags pact ./internal/pixyd/                # needs cgo + libpact_ffi
 go test -tags pact ./internal/fakepixyd/            # pact against fake-pixyd, same needs
+scripts/verify-real-pixyd.sh [SRC]                  # pact against a real pixyd build, no camera; same needs + git
 scripts/verify-contract.sh                          # needs node + jq
 tests/frigate-onvif/run.sh                          # needs uv, or python3 with onvif-zeep-async 4.0
 nix flake check -L                                  # packages + NixOS VM test (needs KVM)
