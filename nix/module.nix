@@ -311,17 +311,17 @@ in
       pan = mkOption {
         type = types.nullOr types.number;
         default = null;
-        description = "Pan motor speed in degrees per second (null: the bridge's estimate).";
+        description = "Pan motor speed in degrees per second (null: the bridge's measured default).";
       };
       tilt = mkOption {
         type = types.nullOr types.number;
         default = null;
-        description = "Tilt motor speed in degrees per second (null: the bridge's estimate).";
+        description = "Tilt motor speed in degrees per second (null: the bridge's measured default).";
       };
       zoom = mkOption {
         type = types.nullOr types.number;
         default = null;
-        description = "Zoom speed in percent per second (null: the bridge's estimate).";
+        description = "Zoom speed in percent per second (null: the bridge's measured default).";
       };
     };
 

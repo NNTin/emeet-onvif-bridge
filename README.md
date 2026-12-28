@@ -5,10 +5,9 @@ An ONVIF-compatible front end for an EMEET PIXY camera driven by
 [Frigate](https://frigate.video) can add the camera and control it with ONVIF
 PTZ. Design: [#5](https://github.com/NNTin/emeet-onvif-bridge/issues/5).
 
-> Status: work in progress. Steps 1 to 4 of 5 are in place: the pixyd
-> client with its consumer contract, the ONVIF Device, Media and PTZ
-> services, snapshots, go2rtc for RTSP, and the NixOS module. Step 5 is the
-> hardware session and adding the camera in Frigate.
+> Status: v1. Manual PTZ (continuous, relative, absolute zoom) and presets
+> work from Frigate 0.18.4 on a real PIXY; see [docs/hardware.md](docs/hardware.md)
+> for the measurements. Frigate autotracking comes later.
 
 ## How it fits together
 
@@ -95,8 +94,8 @@ to (Frigate's pod has no DNS), unless `-advertise-host` sets one.
 | `-rtsp-port` | `EMEET_ONVIF_BRIDGE_RTSP_PORT` | `8554` |
 | `-rtsp-path` | `EMEET_ONVIF_BRIDGE_RTSP_PATH` | `pixy` |
 | `-video-width`, `-video-height`, `-video-frame-rate` | `EMEET_ONVIF_BRIDGE_VIDEO_*` | `640`, `360`, `30` (reported in the media profile) |
-| `-pan-speed`, `-tilt-speed` | `EMEET_ONVIF_BRIDGE_PAN_SPEED`, `..._TILT_SPEED` | `60`, `45` degrees per second (estimates) |
-| `-zoom-speed` | `EMEET_ONVIF_BRIDGE_ZOOM_SPEED` | `20` zoom percent per second (estimate) |
+| `-pan-speed`, `-tilt-speed` | `EMEET_ONVIF_BRIDGE_PAN_SPEED`, `..._TILT_SPEED` | `50`, `50` degrees per second (measured, see [docs/hardware.md](docs/hardware.md)) |
+| `-zoom-speed` | `EMEET_ONVIF_BRIDGE_ZOOM_SPEED` | `100` zoom percent per second (measured) |
 | `-snapshot-source` | `EMEET_ONVIF_BRIDGE_SNAPSHOT_SOURCE` | `http://127.0.0.1:1984/api/frame.jpeg?src=RTSP_PATH` (go2rtc); `off` disables snapshots |
 | `-log-level` | `EMEET_ONVIF_BRIDGE_LOG_LEVEL` | `info` |
 
@@ -153,6 +152,45 @@ srtp: { listen: "" }
 streams:
   pixy: http://127.0.0.1:8090/api/stream
 ```
+
+## Frigate
+
+Tested with Frigate 0.18.4.
+
+1. Settings > Camera management > Add camera: enter the camera host's IP,
+   port 8000 and the bridge's user and password, and let the wizard probe
+   ONVIF. It finds the EMEET PIXY with PTZ and offers the RTSP stream
+   `rtsp://USER:PASSWORD@IP:8554/pixy`.
+2. The wizard does not keep the ONVIF settings. Add them to the camera
+   afterwards (settings page or configuration editor), otherwise Frigate
+   shows no PTZ controls:
+
+   ```yaml
+   cameras:
+     pixy:
+       onvif:
+         host: IP
+         port: 8000
+         user: USER
+         password: PASSWORD
+   ```
+
+3. The stream is MJPEG. With Frigate's global `preset-vaapi`, the VAAPI
+   decoder fails on it every 30 s or so ("Failed to sync surface"); decode
+   it in software, which costs about 2 % of a CPU at 640x360 and 5 fps:
+
+   ```yaml
+   cameras:
+     pixy:
+       ffmpeg:
+         hwaccel_args: []
+   ```
+
+4. Restart Frigate. `/api/pixy/ptz/info` then lists the features `pt`,
+   `zoom`, `pt-r`, `zoom-r`, `zoom-a` and the presets.
+
+In privacy mode pixyd refuses the stream, so Frigate shows the camera as
+offline until privacy is turned off; PTZ is refused as well.
 
 ## Development
 

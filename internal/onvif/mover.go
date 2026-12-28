@@ -31,12 +31,15 @@ type PTZOptions struct {
 	DefaultTimeout time.Duration
 }
 
-// DefaultPTZOptions are estimates until measured on hardware.
+// DefaultPTZOptions were measured on a wired PIXY (docs/hardware.md): pan
+// and tilt move at about 50 degrees per second, zoom changes almost at once,
+// and motion starts 0.2-0.3 s after a command and needs a few tenths of a
+// second to stop.
 var DefaultPTZOptions = PTZOptions{
-	PanSpeed:       60,
-	TiltSpeed:      45,
-	ZoomSpeed:      20,
-	Settle:         300 * time.Millisecond,
+	PanSpeed:       50,
+	TiltSpeed:      50,
+	ZoomSpeed:      100,
+	Settle:         500 * time.Millisecond,
 	Tick:           150 * time.Millisecond,
 	DefaultTimeout: 10 * time.Second,
 }
