@@ -1,5 +1,7 @@
 // Package config holds the bridge's settings. Each setting is a command-line
 // flag with an environment-variable default (EMEET_ONVIF_BRIDGE_<NAME>).
+// The ONVIF password is only read from a file, never from a flag or the
+// environment.
 package config
 
 import (
@@ -9,6 +11,9 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -19,7 +24,15 @@ const EnvPrefix = "EMEET_ONVIF_BRIDGE_"
 const (
 	DefaultPixydURL = "http://127.0.0.1:8090"
 	DefaultListen   = ":8000"
+	DefaultUsername = "onvif"
+	DefaultRTSPPort = 8554
+	DefaultRTSPPath = "pixy"
 )
+
+// CredentialName is the file the password is read from in systemd's
+// $CREDENTIALS_DIRECTORY (LoadCredential=password:...) when no
+// -password-file is given.
+const CredentialName = "password"
 
 // Config is the bridge configuration.
 type Config struct {
@@ -30,6 +43,29 @@ type Config struct {
 	Listen string
 	// LogLevel is debug, info, warn or error.
 	LogLevel slog.Level
+
+	// Username is the ONVIF (and RTSP) user. Use a dedicated one: Frigate's
+	// Add camera dialog puts it into URLs that end up in its log.
+	Username string
+	// PasswordFile holds the password. Empty: $CREDENTIALS_DIRECTORY/password.
+	PasswordFile string
+
+	// AdvertiseHost is the IP address put into ONVIF addresses. Empty: the
+	// address each client connected to.
+	AdvertiseHost string
+	// AdvertisePort is the ONVIF port put into addresses (behind a port
+	// mapping). Zero: the port each client connected to.
+	AdvertisePort int
+
+	// RTSPPort and RTSPPath locate the go2rtc stream on the advertised host.
+	RTSPPort int
+	RTSPPath string
+
+	// VideoWidth, VideoHeight and VideoFrameRate describe the stream in the
+	// media profile. They are reported, not enforced.
+	VideoWidth     int
+	VideoHeight    int
+	VideoFrameRate int
 }
 
 // Parse reads the configuration from args (without the program name) and
@@ -43,11 +79,42 @@ func Parse(name string, args []string, getenv func(string) string, output io.Wri
 		}
 		return def
 	}
+	var envErr error
+	envInt := func(key string, def int) int {
+		v := getenv(EnvPrefix + key)
+		if v == "" {
+			return def
+		}
+		n, err := strconv.Atoi(v)
+		if err != nil && envErr == nil {
+			envErr = fmt.Errorf("%s%s=%q: not a number", EnvPrefix, key, v)
+		}
+		return n
+	}
+	str := func(p *string, flagName, key, def, usage string) {
+		fs.StringVar(p, flagName, env(key, def), usage+" (env "+EnvPrefix+key+")")
+	}
+	num := func(p *int, flagName, key string, def int, usage string) {
+		fs.IntVar(p, flagName, envInt(key, def), usage+" (env "+EnvPrefix+key+")")
+	}
+
 	var c Config
 	var level string
-	fs.StringVar(&c.PixydURL, "pixyd-url", env("PIXYD_URL", DefaultPixydURL), "emeet-pixyd base URL (env "+EnvPrefix+"PIXYD_URL)")
-	fs.StringVar(&c.Listen, "listen", env("LISTEN", DefaultListen), "ONVIF listen address host:port (env "+EnvPrefix+"LISTEN)")
-	fs.StringVar(&level, "log-level", env("LOG_LEVEL", "info"), "log level: debug, info, warn or error (env "+EnvPrefix+"LOG_LEVEL)")
+	str(&c.PixydURL, "pixyd-url", "PIXYD_URL", DefaultPixydURL, "emeet-pixyd base URL")
+	str(&c.Listen, "listen", "LISTEN", DefaultListen, "ONVIF listen address host:port")
+	str(&level, "log-level", "LOG_LEVEL", "info", "log level: debug, info, warn or error")
+	str(&c.Username, "username", "USERNAME", DefaultUsername, "ONVIF and RTSP user name")
+	str(&c.PasswordFile, "password-file", "PASSWORD_FILE", "", "file holding the ONVIF and RTSP password (default $CREDENTIALS_DIRECTORY/"+CredentialName+")")
+	str(&c.AdvertiseHost, "advertise-host", "ADVERTISE_HOST", "", "IP address put into ONVIF addresses (default: the address the client connected to)")
+	num(&c.AdvertisePort, "advertise-port", "ADVERTISE_PORT", 0, "ONVIF port put into addresses (default: the port the client connected to)")
+	num(&c.RTSPPort, "rtsp-port", "RTSP_PORT", DefaultRTSPPort, "port of the RTSP server (go2rtc)")
+	str(&c.RTSPPath, "rtsp-path", "RTSP_PATH", DefaultRTSPPath, "stream path on the RTSP server")
+	num(&c.VideoWidth, "video-width", "VIDEO_WIDTH", 640, "stream width reported in the media profile")
+	num(&c.VideoHeight, "video-height", "VIDEO_HEIGHT", 360, "stream height reported in the media profile")
+	num(&c.VideoFrameRate, "video-frame-rate", "VIDEO_FRAME_RATE", 30, "frame rate reported in the media profile")
+	if envErr != nil {
+		return Config{}, envErr
+	}
 	if err := fs.Parse(args); err != nil {
 		return Config{}, err
 	}
@@ -63,5 +130,46 @@ func Parse(name string, args []string, getenv func(string) string, output io.Wri
 	if c.PixydURL == "" {
 		return Config{}, errors.New("-pixyd-url is empty")
 	}
+	if c.AdvertiseHost != "" && net.ParseIP(c.AdvertiseHost) == nil {
+		return Config{}, fmt.Errorf("-advertise-host %q: must be an IP address (Frigate's pod has no DNS)", c.AdvertiseHost)
+	}
+	for _, p := range []struct {
+		name string
+		v    int
+		zero bool
+	}{
+		{"-advertise-port", c.AdvertisePort, true},
+		{"-rtsp-port", c.RTSPPort, false},
+	} {
+		if p.v < 0 || p.v > 65535 || (p.v == 0 && !p.zero) {
+			return Config{}, fmt.Errorf("%s %d: not a port", p.name, p.v)
+		}
+	}
+	if c.VideoWidth <= 0 || c.VideoHeight <= 0 || c.VideoFrameRate <= 0 {
+		return Config{}, errors.New("-video-width, -video-height and -video-frame-rate must be positive")
+	}
 	return c, nil
+}
+
+// Password reads the ONVIF password from PasswordFile, or from
+// $CREDENTIALS_DIRECTORY/password when no file is configured. Trailing line
+// breaks are removed.
+func (c Config) Password(getenv func(string) string) (string, error) {
+	path := c.PasswordFile
+	if path == "" {
+		dir := getenv("CREDENTIALS_DIRECTORY")
+		if dir == "" {
+			return "", errors.New("no password: set -password-file (or " + EnvPrefix + "PASSWORD_FILE), or run with systemd LoadCredential=" + CredentialName + ":...")
+		}
+		path = filepath.Join(dir, CredentialName)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("read password: %w", err)
+	}
+	pw := strings.TrimRight(string(b), "\r\n")
+	if pw == "" {
+		return "", fmt.Errorf("password file %s is empty", path)
+	}
+	return pw, nil
 }
