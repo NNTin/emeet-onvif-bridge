@@ -27,7 +27,14 @@ esac
 jq 'del(.info.license)' "$tmp/raw.json" >"$tmp/spec.json"
 
 if [ ! -x "$tools/node_modules/.bin/swagger-mock-validator" ]; then
-	(cd "$tools" && npm ci --loglevel=error --no-audit --no-fund)
+	# The validator's postinstall runs patch-package from its own directory,
+	# where it cannot find the hoisted ajv it patches. Install without scripts
+	# and apply the validator's patch from the directory that holds ajv.
+	(
+		cd "$tools"
+		npm ci --loglevel=error --no-audit --no-fund --ignore-scripts
+		./node_modules/.bin/patch-package --patch-dir node_modules/@pactflow/swagger-mock-validator/patches
+	)
 fi
 echo "Checking $(basename "$pact") against $spec"
 "$tools/node_modules/.bin/swagger-mock-validator" "$tmp/spec.json" "$pact"
