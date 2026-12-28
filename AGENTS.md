@@ -31,6 +31,12 @@ Design and plan: issue #5; one step issue per pull request (#6 to #10).
   Frigate does object detection). `GetStatus` MoveStatus is a travel-time
   estimate for now; it should come from pixyd's `settled` and target age
   once NNTin/emeet-pixyd#5 provides them.
+- **Privacy follows Frigate's camera switch** (package `privacy`, opt-in
+  with `-frigate-url`): off puts pixyd into privacy, on leaves it for idle.
+  It reads Frigate's `/api/config`, not go2rtc's consumers (which cannot
+  tell Frigate from other viewers). Privacy is the safe state: off is
+  enforced every poll, on opens only after a stable delay and on a reason;
+  see the README. pixyd's privacy calls are in the contract.
 - **Authentication**: WS-Security PasswordDigest only; PasswordText is
   refused (`wsse.ErrPasswordText`). Frigate 0.18.4 sends Digest unless a
   camera sets `onvif.tls_insecure`.

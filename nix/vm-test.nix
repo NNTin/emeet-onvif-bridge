@@ -1,8 +1,30 @@
 # NixOS VM test: the module with go2rtc and fake-pixyd on "camera", and a
-# Frigate-like client on "client".
+# Frigate-like client on "client", which also serves a fake Frigate API whose
+# camera switch the bridge follows.
 { self, packages }:
 let
   password = "vm-test-password-1";
+  frigateToken = "vm-frigate-token-1";
+  # GET /api/config with cameras.pixy.enabled from /run/frigate-enabled,
+  # behind a bearer token, like Frigate behind an authenticating proxy.
+  fakeFrigate = builtins.toFile "fake-frigate.py" ''
+    import http.server, json
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.headers.get("Authorization") != "Bearer ${frigateToken}":
+                self.send_response(401); self.end_headers(); return
+            if self.path != "/api/config":
+                self.send_response(404); self.end_headers(); return
+            on = open("/run/frigate-enabled").read().strip() == "true"
+            body = json.dumps({"cameras": {"pixy": {"enabled": on}}}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(body)
+
+    http.server.HTTPServer(("0.0.0.0", 5000), H).serve_forever()
+  '';
 in
 {
   name = "emeet-onvif-bridge";
@@ -12,8 +34,12 @@ in
     {
       imports = [ self.nixosModules.default ];
 
-      # The password file, outside the store as the module requires.
-      systemd.tmpfiles.rules = [ "f /run/onvif-password 0600 root root - ${password}" ];
+      # The password and token files, outside the store as the module
+      # requires.
+      systemd.tmpfiles.rules = [
+        "f /run/onvif-password 0600 root root - ${password}"
+        "f /run/frigate-token 0600 root root - ${frigateToken}"
+      ];
 
       systemd.services.fake-pixyd = {
         wantedBy = [ "multi-user.target" ];
@@ -29,6 +55,10 @@ in
         passwordFile = "/run/onvif-password";
         openFirewall = true;
         logLevel = "debug";
+        frigate = {
+          url = "http://client:5000";
+          tokenFile = "/run/frigate-token";
+        };
       };
 
       environment.systemPackages = [
@@ -45,6 +75,13 @@ in
         pkgs.ffmpeg-headless
         pkgs.netcat
       ];
+
+      systemd.tmpfiles.rules = [ "f /run/frigate-enabled 0644 root root - true" ];
+      systemd.services.fake-frigate = {
+        wantedBy = [ "multi-user.target" ];
+        serviceConfig.ExecStart = "${pkgs.python3}/bin/python3 ${fakeFrigate}";
+      };
+      networking.firewall.allowedTCPPorts = [ 5000 ];
     };
 
   testScript = ''
@@ -61,11 +98,16 @@ in
         ).strip()
 
     start_all()
+    client.wait_for_unit("fake-frigate.service")
+    client.wait_for_open_port(5000)
     camera.wait_for_unit("fake-pixyd.service")
     camera.wait_for_unit("emeet-onvif-bridge-go2rtc.service")
     camera.wait_for_unit("emeet-onvif-bridge.service")
     for port in (8000, 8554, 1984):
         camera.wait_for_open_port(port)
+    # The camera is on in Frigate: the lens is (or, if the bridge started
+    # before Frigate answered, soon is) open.
+    camera.wait_until_succeeds("test \"$(curl -fsS http://127.0.0.1:8090/fake/state | jq -r .mode)\" = idle", timeout=30)
 
     with subtest("only ONVIF and RTSP are reachable from the network"):
         camera.succeed("ss -ltnH | grep -q '127.0.0.1:1984 '")
@@ -121,5 +163,18 @@ in
         camera.succeed("printf %s " + shlex.quote(pw) + " >/tmp/pw")
         camera.fail("cat /proc/[0-9]*/cmdline | tr '\\0' ' ' | grep -F -f /tmp/pw")
         print(camera.succeed("systemd-analyze security emeet-onvif-bridge.service emeet-onvif-bridge-go2rtc.service | tail -n 3"))
+
+    with subtest("Frigate's camera switch is the privacy switch"):
+        client.succeed("echo false >/run/frigate-enabled")
+        camera.wait_until_succeeds("test \"$(curl -fsS http://127.0.0.1:8090/fake/state | jq -r .mode)\" = privacy", timeout=30)
+        assert snapshot_status("onvif", pw) == "503"
+        client.succeed("echo true >/run/frigate-enabled")
+        camera.wait_until_succeeds("test \"$(curl -fsS http://127.0.0.1:8090/fake/state | jq -r .mode)\" = idle", timeout=30)
+        client.wait_until_succeeds(
+            "test \"$(curl -s -o /dev/null -w '%{http_code}' --digest -u "
+            + shlex.quote(f"onvif:{pw}") + " " + snapshot + ")\" = 200", timeout=30)
+        camera.fail("grep -rl ${frigateToken} /etc/systemd/system/")
+        camera.succeed("printf %s ${frigateToken} >/tmp/token")
+        camera.fail("cat /proc/[0-9]*/cmdline | tr '\\0' ' ' | grep -F -f /tmp/token")
   '';
 }

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func env(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
@@ -123,5 +124,33 @@ func TestSnapshotSource(t *testing.T) {
 		if err != nil || c.SnapshotSource != want {
 			t.Errorf("%q: snapshot source %q, %v; want %q", args, c.SnapshotSource, err, want)
 		}
+	}
+}
+
+func TestFrigate(t *testing.T) {
+	c, err := Parse("t", nil, env(nil), io.Discard)
+	if err != nil || c.FrigateURL != "" || c.FrigateCamera != DefaultFrigateCamera || c.FrigateOnDelay != DefaultFrigateOnDelay {
+		t.Fatalf("defaults: %+v, %v", c, err)
+	}
+	c, err = Parse("t", []string{"-frigate-url", "https://frigate.example:8971", "-frigate-user", "bridge", "-frigate-password-file", "/run/pw"},
+		env(map[string]string{"EMEET_ONVIF_BRIDGE_FRIGATE_POLL": "2s", "EMEET_ONVIF_BRIDGE_FRIGATE_ON_DELAY": "0s"}), io.Discard)
+	if err != nil || c.FrigatePoll != 2*time.Second || c.FrigateOnDelay != 0 || c.FrigateUser != "bridge" {
+		t.Errorf("frigate: %+v, %v", c, err)
+	}
+	for _, args := range [][]string{
+		{"-frigate-url", "frigate.example"},
+		{"-frigate-url", "http://f", "-frigate-camera", ""},
+		{"-frigate-url", "http://f", "-frigate-token-file", "/t", "-frigate-user", "u", "-frigate-password-file", "/p"},
+		{"-frigate-url", "http://f", "-frigate-user", "u"},
+		{"-frigate-url", "http://f", "-frigate-poll", "10ms"},
+		{"-frigate-url", "http://f", "-frigate-poll", "10s", "-frigate-grace", "5s"},
+		{"-frigate-url", "http://f", "-frigate-on-delay", "-1s"},
+	} {
+		if _, err := Parse("t", args, env(nil), io.Discard); err == nil {
+			t.Errorf("Parse(%v) accepted", args)
+		}
+	}
+	if _, err := Parse("t", nil, env(map[string]string{"EMEET_ONVIF_BRIDGE_FRIGATE_GRACE": "soon"}), io.Discard); err == nil {
+		t.Error("accepted a non-duration FRIGATE_GRACE")
 	}
 }

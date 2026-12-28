@@ -22,9 +22,11 @@ import (
 	"time"
 
 	"github.com/NNTin/emeet-onvif-bridge/internal/config"
+	"github.com/NNTin/emeet-onvif-bridge/internal/frigate"
 	"github.com/NNTin/emeet-onvif-bridge/internal/onvif"
 	"github.com/NNTin/emeet-onvif-bridge/internal/onvif/wsse"
 	"github.com/NNTin/emeet-onvif-bridge/internal/pixyd"
+	"github.com/NNTin/emeet-onvif-bridge/internal/privacy"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".
@@ -118,6 +120,20 @@ func serve(ctx context.Context, cfg config.Config, getenv func(string) string, c
 		log.Warn("emeet-pixyd is not fully compatible", "report", rep.String())
 	} else {
 		log.Info("emeet-pixyd compatible", "report", rep.String())
+	}
+
+	if cfg.FrigateURL != "" {
+		fc, err := frigate.New(cfg.FrigateURL, cfg.FrigateCamera, frigate.Auth{
+			TokenFile: cfg.FrigateTokenFile, User: cfg.FrigateUser, PasswordFile: cfg.FrigatePasswordFile,
+		}, nil)
+		if err != nil {
+			return err
+		}
+		f := privacy.New(fc, client, privacy.Options{
+			Interval: cfg.FrigatePoll, Grace: cfg.FrigateGrace, OnDelay: cfg.FrigateOnDelay, Log: log,
+		})
+		log.Info("privacy follows Frigate's camera switch", "frigate", cfg.FrigateURL, "camera", cfg.FrigateCamera)
+		go f.Run(ctx)
 	}
 
 	mux := http.NewServeMux()

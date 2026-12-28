@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // EnvPrefix prefixes every environment variable the bridge reads.
@@ -37,6 +38,11 @@ const (
 	DefaultPanSpeed  = 50
 	DefaultTiltSpeed = 50
 	DefaultZoomSpeed = 100
+
+	// DefaultFrigateCamera is the Frigate camera whose switch is followed.
+	DefaultFrigateCamera = "pixy"
+	// DefaultFrigateOnDelay matches privacy.DefaultOnDelay.
+	DefaultFrigateOnDelay = 5 * time.Second
 )
 
 // CredentialName is the file the password is read from in systemd's
@@ -91,6 +97,17 @@ type Config struct {
 	PanSpeed  float64
 	TiltSpeed float64
 	ZoomSpeed float64
+
+	// Frigate's camera switch as the privacy switch (package privacy).
+	// FrigateURL empty: off; pixyd's privacy mode is then left alone.
+	FrigateURL          string
+	FrigateCamera       string
+	FrigateTokenFile    string // bearer token, re-read before every request
+	FrigateUser         string // Frigate login (POST /api/login)
+	FrigatePasswordFile string
+	FrigatePoll         time.Duration
+	FrigateGrace        time.Duration
+	FrigateOnDelay      time.Duration
 }
 
 // Parse reads the configuration from args (without the program name) and
@@ -136,6 +153,16 @@ func Parse(name string, args []string, getenv func(string) string, output io.Wri
 	float := func(p *float64, flagName, key string, def float64, usage string) {
 		fs.Float64Var(p, flagName, envFloat(key, def), usage+" (env "+EnvPrefix+key+")")
 	}
+	dur := func(p *time.Duration, flagName, key string, def time.Duration, usage string) {
+		d := def
+		if v := getenv(EnvPrefix + key); v != "" {
+			var err error
+			if d, err = time.ParseDuration(v); err != nil && envErr == nil {
+				envErr = fmt.Errorf("%s%s=%q: not a duration", EnvPrefix, key, v)
+			}
+		}
+		fs.DurationVar(p, flagName, d, usage+" (env "+EnvPrefix+key+")")
+	}
 
 	var c Config
 	var level string
@@ -157,6 +184,14 @@ func Parse(name string, args []string, getenv func(string) string, output io.Wri
 	float(&c.PanSpeed, "pan-speed", "PAN_SPEED", DefaultPanSpeed, "pan motor speed in degrees per second")
 	float(&c.TiltSpeed, "tilt-speed", "TILT_SPEED", DefaultTiltSpeed, "tilt motor speed in degrees per second")
 	float(&c.ZoomSpeed, "zoom-speed", "ZOOM_SPEED", DefaultZoomSpeed, "zoom speed in percent per second")
+	str(&c.FrigateURL, "frigate-url", "FRIGATE_URL", "", "Frigate base URL; when set, the camera's on/off switch in Frigate is the privacy switch (default: off)")
+	str(&c.FrigateCamera, "frigate-camera", "FRIGATE_CAMERA", DefaultFrigateCamera, "Frigate camera name whose switch is followed")
+	str(&c.FrigateTokenFile, "frigate-token-file", "FRIGATE_TOKEN_FILE", "", "file holding a bearer token for Frigate's API, re-read before every request")
+	str(&c.FrigateUser, "frigate-user", "FRIGATE_USER", "", "Frigate user to log in as (any role; use a dedicated viewer)")
+	str(&c.FrigatePasswordFile, "frigate-password-file", "FRIGATE_PASSWORD_FILE", "", "file holding the Frigate user's password")
+	dur(&c.FrigatePoll, "frigate-poll", "FRIGATE_POLL", 3*time.Second, "how often Frigate's switch is read")
+	dur(&c.FrigateGrace, "frigate-grace", "FRIGATE_GRACE", 30*time.Second, "how long Frigate may be unreadable before the camera goes into privacy")
+	dur(&c.FrigateOnDelay, "frigate-on-delay", "FRIGATE_ON_DELAY", DefaultFrigateOnDelay, "how long the switch must read on before the lens opens")
 	if envErr != nil {
 		return Config{}, envErr
 	}
@@ -207,6 +242,26 @@ func Parse(name string, args []string, getenv func(string) string, output io.Wri
 	c.RTSPPath = strings.Trim(c.RTSPPath, "/")
 	if c.RTSPPath == "" {
 		return Config{}, errors.New("-rtsp-path is empty")
+	}
+	if c.FrigateURL != "" {
+		u, err := url.Parse(c.FrigateURL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return Config{}, fmt.Errorf("-frigate-url %q: not an http(s) URL", c.FrigateURL)
+		}
+		switch {
+		case c.FrigateCamera == "":
+			return Config{}, errors.New("-frigate-camera is empty")
+		case c.FrigateTokenFile != "" && c.FrigateUser != "":
+			return Config{}, errors.New("-frigate-token-file and -frigate-user exclude each other")
+		case c.FrigateUser != "" && c.FrigatePasswordFile == "":
+			return Config{}, errors.New("-frigate-user needs -frigate-password-file")
+		case c.FrigatePoll < 500*time.Millisecond || c.FrigatePoll > time.Minute:
+			return Config{}, fmt.Errorf("-frigate-poll %v: must be between 0.5s and 1m", c.FrigatePoll)
+		case c.FrigateGrace < c.FrigatePoll:
+			return Config{}, fmt.Errorf("-frigate-grace %v: must be at least -frigate-poll", c.FrigateGrace)
+		case c.FrigateOnDelay < 0:
+			return Config{}, fmt.Errorf("-frigate-on-delay %v: must not be negative", c.FrigateOnDelay)
+		}
 	}
 	switch c.SnapshotSource {
 	case "off":
