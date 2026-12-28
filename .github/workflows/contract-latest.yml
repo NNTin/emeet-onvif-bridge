@@ -1,0 +1,32 @@
+name: Contract against latest emeet-pixyd
+
+# Checks the committed pact against the newest published emeet-pixyd specs,
+# so provider changes that would break the bridge show up early. It does not
+# run on pull requests: provider drift is not the pull request's fault.
+on:
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: ${{ matrix.provider }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        provider:
+          - NNTin/emeet-pixyd
+          - LarsArtmann/emeet-pixyd
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: tools/contract/package-lock.json
+      - name: Pact against ${{ matrix.provider }} master
+        run: scripts/verify-contract.sh "https://raw.githubusercontent.com/${{ matrix.provider }}/master/website/public/openapi.json"

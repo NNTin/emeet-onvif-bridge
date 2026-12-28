@@ -1,0 +1,21 @@
+# Generates the emeet-pixyd client from the pinned provider spec, limited to
+# the operations the bridge uses. Regenerate with `go generate ./...`.
+package: pixydapi
+output: pixydapi.gen.go
+generate:
+  models: true
+  client: true
+output-options:
+  skip-prune: false
+  include-operation-ids:
+    - getStatus
+    - getHealth
+    - getPTZ
+    - setPan
+    - setTilt
+    - setZoom
+    - centerCamera
+    - getPresets
+    - savePreset
+    - loadPreset
+    - deletePreset

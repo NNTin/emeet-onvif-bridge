@@ -1,0 +1,8 @@
+{
+  "name": "emeet-onvif-bridge-contract-tools",
+  "private": true,
+  "description": "Checks the consumer pact against emeet-pixyd's OpenAPI description (see contracts/README.md).",
+  "devDependencies": {
+    "@pactflow/swagger-mock-validator": "14.5.0"
+  }
+}
