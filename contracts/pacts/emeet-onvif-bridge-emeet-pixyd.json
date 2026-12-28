@@ -1454,6 +1454,227 @@
       }
     },
     {
+      "description": "a request to re-sync the daemon while the camera is offline",
+      "providerStates": [
+        {
+          "name": "the camera is offline"
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "path": "/api/sync"
+      },
+      "response": {
+        "body": {
+          "code": "device.not_found",
+          "detail": "sync: device not found",
+          "status": 503,
+          "title": "Error"
+        },
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "matchingRules": {
+          "body": {
+            "$.detail": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.status": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "integer"
+                }
+              ]
+            },
+            "$.title": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^application/problem\\+json"
+                }
+              ]
+            }
+          }
+        },
+        "status": 503
+      }
+    },
+    {
+      "description": "a request to re-sync the daemon with the camera",
+      "providerStates": [
+        {
+          "name": "the camera is online and idle"
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "path": "/api/sync"
+      },
+      "response": {
+        "body": {
+          "message": "synced",
+          "status": {
+            "audio": "live",
+            "auto": "off",
+            "camera": "idle",
+            "controllable": true,
+            "degraded": false,
+            "device": "/dev/video0",
+            "gesture": false,
+            "inCall": false,
+            "model": "PIXY",
+            "online": true,
+            "trackMode": "none",
+            "version": "dev"
+          }
+        },
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "matchingRules": {
+          "body": {
+            "$.message": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.status.audio": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^(nc|live|original)$"
+                }
+              ]
+            },
+            "$.status.auto": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^(off|full|tracking-only|privacy-only)$"
+                }
+              ]
+            },
+            "$.status.camera": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^(idle|tracking|privacy)$"
+                }
+              ]
+            },
+            "$.status.controllable": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.status.degraded": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.status.device": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.status.gesture": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.status.inCall": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.status.model": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.status.online": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.status.trackMode": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^(none|face|halfbody|fullbody)$"
+                }
+              ]
+            },
+            "$.status.version": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^application/json"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      }
+    },
+    {
       "description": "a request to save the preset door",
       "providerStates": [
         {

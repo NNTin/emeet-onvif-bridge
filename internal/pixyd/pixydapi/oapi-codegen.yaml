@@ -24,3 +24,4 @@ output-options:
     - stopTracking
     - enableGesture
     - disableGesture
+    - syncState

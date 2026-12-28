@@ -28,6 +28,13 @@ const (
 // what the firmware's gestures do in privacy mode is not documented, and
 // one could open the lens. While gesture control is on, the PTZ guard
 // refuses moves, as before.
+//
+// Read-back: the firmware can ignore pixyd's gesture write (seen on a real
+// PIXY with gesture-off: pixyd answers and believes "off", the camera stays
+// on). After each write the bridge asks pixyd to sync with the camera and
+// reads the status; if the camera did not take the setting, GotoPreset
+// fails with a fault saying so, and the warning is logged. pixyd then
+// believes the camera's setting, so the PTZ guard sees the truth.
 type GesturePresets struct {
 	Enabled bool
 	On, Off string // preset names (and tokens)
@@ -101,6 +108,33 @@ func (p *ptzService) switchGesture(ctx context.Context, on bool) (soap.Node, err
 			return soap.Node{}, errNotPossible("the camera is offline")
 		}
 		return soap.Node{}, &soap.Fault{Receiver: true, Subcodes: []string{"ter:Action"}, Reason: "gesture control was not switched " + what + ": " + err.Error()}
+	}
+	// Read the setting back from the camera: sync adopts the camera's
+	// gesture setting, the status then shows it.
+	unverified := func(err error) error {
+		p.srv.log.Warn("onvif: gesture-"+what+" sent, but the camera's setting could not be read back", "error", err)
+		return &soap.Fault{Receiver: true, Subcodes: []string{"ter:Action"},
+			Reason: "gesture-" + what + " was sent, but the camera's setting could not be read back: " + err.Error()}
+	}
+	if _, err := p.cam.Sync(ctx); err != nil {
+		if pixyd.HasCode(err, "device.not_found") {
+			return soap.Node{}, errNotPossible("the camera is offline")
+		}
+		return soap.Node{}, unverified(err)
+	}
+	st, err := p.srv.opts.Pixyd.Status(ctx)
+	if err != nil {
+		return soap.Node{}, unverified(err)
+	}
+	if st.Gesture != on {
+		actual := "off"
+		if st.Gesture {
+			actual = "on"
+		}
+		p.srv.log.Warn("onvif: the camera did not accept gesture-"+what+"; emeet-pixyd reads gesture control back as "+actual+" (known firmware/pixyd limitation)",
+			"gesture", actual)
+		return soap.Node{}, &soap.Fault{Receiver: true, Subcodes: []string{"ter:Action", "ter:NotPossible"},
+			Reason: "camera did not accept gesture-" + what + ": gesture control is still " + actual}
 	}
 	p.srv.log.Info("onvif: gesture control switched through a preset", "gesture", what)
 	return soap.El("tptz:GotoPresetResponse"), nil

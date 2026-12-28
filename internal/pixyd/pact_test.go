@@ -622,3 +622,47 @@ func TestPactGestureCommandsOffline(t *testing.T) {
 		})
 	}
 }
+
+// After a gesture write the bridge re-syncs, so that the status shows the
+// gesture setting the camera really has.
+func TestPactSync(t *testing.T) {
+	p := newPact(t)
+	p.AddInteraction().
+		Given(stateIdle).
+		UponReceiving("a request to re-sync the daemon with the camera").
+		WithRequest("POST", "/api/sync").
+		WillRespondWith(200, jsonResponse(actionBodyMode("synced", ModeIdle, nil)))
+	expect(t, p.ExecuteTest(t, func(cfg consumer.MockServerConfig) error {
+		c, err := clientFor(cfg)
+		if err != nil {
+			return err
+		}
+		res, err := c.Sync(context.Background())
+		if err != nil {
+			return err
+		}
+		if res.Status.Mode != ModeIdle {
+			return fmt.Errorf("mode after sync = %s", res.Status.Mode)
+		}
+		return nil
+	}))
+}
+
+func TestPactSyncOffline(t *testing.T) {
+	p := newPact(t)
+	p.AddInteraction().
+		Given(stateOffline).
+		UponReceiving("a request to re-sync the daemon while the camera is offline").
+		WithRequest("POST", "/api/sync").
+		WillRespondWith(503, problemResponse(503, "device.not_found", "sync: device not found"))
+	expect(t, p.ExecuteTest(t, func(cfg consumer.MockServerConfig) error {
+		c, err := clientFor(cfg)
+		if err != nil {
+			return err
+		}
+		if _, err := c.Sync(context.Background()); !HasCode(err, "device.not_found") {
+			return fmt.Errorf("err = %v, want device.not_found", err)
+		}
+		return nil
+	}))
+}

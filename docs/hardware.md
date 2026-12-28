@@ -122,6 +122,14 @@ So the bridge treats it as unsafe: `gesture-on` is refused unless pixyd
 reports the camera online and out of privacy mode, while `gesture-off` is
 always allowed. Gesture control switched on before privacy (in pixyd's UI,
 or before Frigate switched the camera off) stays on; choose `gesture-off`
-then. While gesture control is on, every PTZ move is refused. Not yet
-measured on the camera: what a gesture does in privacy mode, and whether
-the switch takes effect at once.
+then. While gesture control is on, every PTZ move is refused.
+
+Measured on the wired PIXY with emeet-pixyd 551b6b3: `POST /api/gesture-off`
+answers "gesture off" and the status shows `gesture: false`, but
+`POST /api/sync` reads the camera back as on (pixyd logs "state sync:
+gesture changed ... believed=false actual=true"). This happened three
+times, in privacy and in idle, and also with pixyd's command line: the
+firmware ignores the write, or pixyd sends the wrong HID command. The bridge
+therefore reads the setting back after every gesture preset and reports
+"camera did not accept gesture-off" (issue link to follow). Not yet
+measured: what a gesture does in privacy mode.

@@ -171,3 +171,43 @@ func TestGesturePresetsValidated(t *testing.T) {
 		t.Errorf("disabled presets validated: %v", err)
 	}
 }
+
+// The firmware can ignore pixyd's gesture write (seen with gesture-off on a
+// real PIXY). The bridge re-syncs after each write and reports a fault when
+// the camera did not take the setting.
+func TestGesturePresetNotAccepted(t *testing.T) {
+	var logs logBuffer
+	b := newGestureBridge(t, func(o *Options) { o.Log = slog.New(slog.NewTextHandler(&logs, nil)) })
+	b.call(PTZPath, gotoPresetReq("gesture-on")).ok(t)
+	if n := b.pixyd.Syncs(); n != 1 {
+		t.Errorf("%d syncs after gesture-on, want 1", n)
+	}
+
+	b.pixyd.SetIgnoreGestureWrites(true)
+	r := b.call(PTZPath, gotoPresetReq("gesture-off"))
+	r.fault(t, 500, "ter:NotPossible")
+	contains(t, r.body, "camera did not accept gesture-off")
+	contains(t, logs.String(), "the camera did not accept gesture-off")
+	// pixyd now believes the camera: gesture control is on, moves are refused.
+	if !b.pixyd.Gesture() {
+		t.Error("pixyd believes gesture control is off after sync")
+	}
+	b.call(PTZPath, `<tptz:RelativeMove>`+profile+`<tptz:Translation><tt:PanTilt x="0.1" y="0"/></tptz:Translation></tptz:RelativeMove>`).
+		fault(t, 500, "ter:NotPossible")
+
+	// The camera takes writes again: gesture-off works.
+	b.pixyd.SetIgnoreGestureWrites(false)
+	b.call(PTZPath, gotoPresetReq("gesture-off")).ok(t)
+	if b.pixyd.Gesture() {
+		t.Error("gesture control still on")
+	}
+
+	// An ignored gesture-on is reported the same way.
+	b.pixyd.SetIgnoreGestureWrites(true)
+	r = b.call(PTZPath, gotoPresetReq("gesture-on"))
+	r.fault(t, 500, "ter:NotPossible")
+	contains(t, r.body, "camera did not accept gesture-on")
+	if b.pixyd.Gesture() {
+		t.Error("pixyd believes gesture control is on")
+	}
+}

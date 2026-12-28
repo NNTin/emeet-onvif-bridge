@@ -4,7 +4,7 @@
 // (package pixydapi) with the small, typed surface the bridge needs: daemon
 // status, the camera position, absolute moves, presets, privacy on and off
 // (EnablePrivacy, Idle), gesture control on and off (EnableGesture,
-// DisableGesture), and the live-view
+// DisableGesture) and the read-back after it (Sync), and the live-view
 // request go2rtc sends (OpenStream). Every request it can send is covered by
 // the consumer contract tests in pact_test.go.
 //
@@ -305,6 +305,19 @@ func (c *Client) EnableGesture(ctx context.Context) (MoveResult, error) {
 // a camera it fails with device.not_found.
 func (c *Client) DisableGesture(ctx context.Context) (MoveResult, error) {
 	r, err := c.api.DisableGestureWithResponse(ctx)
+	if err != nil {
+		return MoveResult{}, err
+	}
+	return actionResult(r.JSON200, r.HTTPResponse, r.Body)
+}
+
+// Sync re-syncs the daemon with the hardware: it re-asserts the believed
+// camera mode and adopts the audio mode and the gesture setting from the
+// camera. After a gesture write, Status then tells whether the camera took
+// it (the firmware can ignore the write). Without a camera it fails with
+// device.not_found.
+func (c *Client) Sync(ctx context.Context) (MoveResult, error) {
+	r, err := c.api.SyncStateWithResponse(ctx)
 	if err != nil {
 		return MoveResult{}, err
 	}

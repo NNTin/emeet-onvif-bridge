@@ -76,6 +76,15 @@ func TestClientAgainstFake(t *testing.T) {
 	if got := d.GestureCommands(); len(got) != 2 || got[0] != "gesture-on" || got[1] != "gesture-off" {
 		t.Errorf("gesture commands = %v", got)
 	}
+	// A camera that ignores the write: pixyd believes it until a sync.
+	d.SetIgnoreGestureWrites(true)
+	if res, err := c.EnableGesture(ctx); err != nil || !res.Status.Gesture {
+		t.Fatalf("ignored gesture on: %+v, %v", res, err)
+	}
+	if res, err := c.Sync(ctx); err != nil || res.Status.Gesture {
+		t.Fatalf("sync after an ignored write: %+v, %v", res, err)
+	}
+	d.SetIgnoreGestureWrites(false)
 
 	d.SetOnline(false)
 	if h, err := c.Health(ctx); err != nil || h.OK {
@@ -86,6 +95,9 @@ func TestClientAgainstFake(t *testing.T) {
 	}
 	if _, err := c.DisableGesture(ctx); !pixyd.HasCode(err, "device.not_found") {
 		t.Fatalf("gesture off offline: %v", err)
+	}
+	if _, err := c.Sync(ctx); !pixyd.HasCode(err, "device.not_found") {
+		t.Fatalf("sync offline: %v", err)
 	}
 	if got := d.Moves(); len(got) != 5 {
 		t.Errorf("moves = %v", got)

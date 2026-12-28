@@ -94,7 +94,10 @@ features `pt`, `zoom`, `pt-r`, `zoom-r` and `zoom-a`; FOV relative moves
   `gesture-on` and `gesture-off` (names set with `-gesture-on-preset` and
   `-gesture-off-preset`), after pixyd's presets, without a position.
   `GotoPreset` on them switches the camera's hand-gesture control
-  (pixyd's `gesture-on` / `gesture-off`) instead of moving; `SetPreset` and
+  (pixyd's `gesture-on` / `gesture-off`) instead of moving, then has pixyd
+  read the setting back from the camera (`POST /api/sync`, then the status)
+  and fails with "camera did not accept gesture-off" (or -on) when the camera
+  did not take it; `SetPreset` and
   `RemovePreset` refuse them, and a generated preset name skips them. A
   pixyd preset with the same name is hidden from ONVIF clients, with a
   warning in the log; rename one of them.
@@ -244,6 +247,15 @@ arrows and zoom are then refused ("gesture control is on") until
 while the camera is in privacy mode (switched off in Frigate); `gesture-off`
 always works while the camera is online. Frigate reads the presets when it
 starts: restart Frigate after enabling the option or renaming the presets.
+
+Known limitation: on a real PIXY with emeet-pixyd 551b6b3 the camera ignores
+`gesture-off`. pixyd answers "gesture off", but reading the camera back
+(`POST /api/sync`) finds gesture control still on, in privacy and in idle,
+also with pixyd's command line. This is a pixyd or firmware problem the
+bridge cannot fix (issue link to follow). The bridge reports it: choosing
+`gesture-off` fails with "camera did not accept gesture-off", the warning is
+logged, and since pixyd then knows gesture control is on, PTZ stays refused.
+Until it is fixed, switch gesture control off with the camera's own app.
 
 ### The camera switch in Frigate is the privacy switch
 

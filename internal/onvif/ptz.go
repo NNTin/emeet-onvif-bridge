@@ -42,6 +42,7 @@ type Camera interface {
 	DeletePreset(ctx context.Context, name string) (pixyd.MoveResult, error)
 	EnableGesture(ctx context.Context) (pixyd.MoveResult, error)
 	DisableGesture(ctx context.Context) (pixyd.MoveResult, error)
+	Sync(ctx context.Context) (pixyd.MoveResult, error)
 }
 
 type ptzService struct {

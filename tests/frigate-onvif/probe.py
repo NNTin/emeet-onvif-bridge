@@ -24,7 +24,8 @@ With --pixyd URL (a fake-pixyd), the moves are checked on the fake camera,
 and PTZ is checked to be refused in privacy mode. With --gesture-presets
 (the bridge runs with -gesture-presets), Frigate's preset map is checked to
 hold gesture-on and gesture-off, and GotoPreset on them to switch the fake
-camera's gesture control (gesture-on refused in privacy mode).
+camera's gesture control (gesture-on refused in privacy mode, a write the
+camera ignores reported as a fault).
 
 Every scenario runs twice: with the library's default lenient zeep settings
 (as in Frigate) and with strict=True, which fails on responses that do not
@@ -320,6 +321,18 @@ async def gesture_presets(args, label, frigate):
     except Fault as e:
         check("gesture" in str(e), f"{label}: ContinuousMove refused while gesture control is on ({e})")
     await frigate.stop()
+    # A camera that ignores the write (seen with gesture-off on a real
+    # PIXY): the bridge reads it back and reports a fault.
+    fake(args, "/fake/gesture-writes/ignored", "POST")
+    try:
+        try:
+            await frigate.goto_preset("gesture-off")
+            check(False, f"{label}: an ignored gesture-off is reported")
+        except Fault as e:
+            check("did not accept gesture-off" in str(e), f"{label}: an ignored gesture-off is reported ({e})")
+        check(fake(args, "/fake/state")["gesture"] is True, f"{label}: pixyd reads gesture control back as on")
+    finally:
+        fake(args, "/fake/gesture-writes/accepted", "POST")
     await frigate.goto_preset("gesture-off")
     state = fake(args, "/fake/state")
     check(state["gesture"] is False, f"{label}: gesture-off switched gesture control off")
