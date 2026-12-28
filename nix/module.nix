@@ -192,6 +192,15 @@ let
       "-frigate-jwt-subject"
       cfg.frigate.jwtSubject
     ]
+    ++ optionals
+      (lib.elem cfg.frigate.auth [
+        "client-assertion"
+        "client-credentials"
+      ])
+      [
+        "-frigate-scope"
+        cfg.frigate.scope
+      ]
     ++ optionals (cfg.frigate.jwtAudience != null) [
       "-frigate-jwt-audience"
       cfg.frigate.jwtAudience
@@ -492,6 +501,15 @@ in
         type = types.nullOr types.str;
         default = null;
         description = "auth = client-assertion: the assertion's sub claim. Null: the client id.";
+      };
+      scope = mkOption {
+        type = types.str;
+        default = "openid profile";
+        description = ''
+          auth = client-assertion or client-credentials: the OAuth2 scope of
+          the token request. The default lets Frigate see the account's name
+          and groups instead of only its default role. Empty: none.
+        '';
       };
       jwtAudience = mkOption {
         type = types.nullOr types.str;

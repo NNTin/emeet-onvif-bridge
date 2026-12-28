@@ -37,7 +37,8 @@ let
         assert header["alg"] == "ES256" and header["kid"] == jwk["kid"], header
         assert claims["iss"] == "vm-client" and claims["sub"] == "vm-client", claims
         assert claims["aud"] == "${tokenUrl}", claims
-        assert claims["iat"] <= now + 5 < claims["exp"] + 5 and claims["exp"] - claims["iat"] <= 300, claims
+        # Like authentik: no iat in the future, exp at most 10 min ahead.
+        assert claims["iat"] <= now < claims["exp"] <= now + 600 and "nbf" not in claims, claims
         assert claims["jti"] not in jtis, "jti replayed"
         jtis.add(claims["jti"])
 
@@ -59,7 +60,8 @@ let
             n = int(self.headers.get("Content-Length", "0"))
             form = urllib.parse.parse_qs(self.rfile.read(n).decode())
             want = {"grant_type": "client_credentials", "client_id": "vm-client",
-                    "client_assertion_type": "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"}
+                    "client_assertion_type": "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+                    "scope": "openid profile"}
             if any(form.get(k) != [v] for k, v in want.items()) or "password" in form:
                 return self.reply(400, {"error": "invalid_request"})
             try:

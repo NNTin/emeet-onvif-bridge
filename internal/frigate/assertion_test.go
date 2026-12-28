@@ -1,6 +1,7 @@
 package frigate
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -36,6 +37,7 @@ type fakeIdP struct {
 	now      func() time.Time
 
 	mu     sync.Mutex
+	scopes []string
 	jtis   map[string]bool
 	claims []map[string]any
 	valid  map[string]bool
@@ -88,6 +90,7 @@ func (f *fakeIdP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			f.refuse(w, "bad form")
 			return
 		}
+		f.scopes = append(f.scopes, form.Get("scope"))
 		header, claims, err := f.verify(form.Get("client_assertion"))
 		if err != nil {
 			f.refuse(w, err.Error())
@@ -104,7 +107,13 @@ func (f *fakeIdP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case claims["iss"] != f.iss || claims["sub"] != f.sub || claims["aud"] != f.aud:
 			f.refuse(w, "claims")
 			return
-		case exp <= now || exp-iat > 300 || iat > now+1:
+		case iat > now:
+			// authentik refuses an iat in the future.
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			json.NewEncoder(w).Encode(map[string]string{"error": "invalid_grant", "error_description": "iat in the future"})
+			return
+		case exp <= now || exp > now+600:
 			f.refuse(w, "lifetime")
 			return
 		case jti == "" || f.jtis[jti]:
@@ -246,8 +255,57 @@ func TestClientAssertion(t *testing.T) {
 	if got := second["iat"].(float64) - first["iat"].(float64); got != 241 {
 		t.Errorf("second assertion iat +%v s, want +241", got)
 	}
-	if got := first["exp"].(float64) - first["iat"].(float64); got != assertionLifetime.Seconds() {
-		t.Errorf("assertion lifetime %v s", got)
+	start := float64(time.Date(2026, 12, 28, 20, 0, 0, 0, time.UTC).Unix())
+	if got := first["iat"].(float64) - start; got != -iatBackdate.Seconds() {
+		t.Errorf("iat %+v s from now, want -%v", got, iatBackdate.Seconds())
+	}
+	if got := first["exp"].(float64) - start; got != assertionLifetime.Seconds() || got > 600 {
+		t.Errorf("exp %+v s from now, want +%v (at most 10 min)", got, assertionLifetime.Seconds())
+	}
+	if _, ok := first["nbf"]; ok {
+		t.Error("nbf sent")
+	}
+}
+
+// The Pi has no real-time clock: an assertion from a clock somewhat ahead
+// of the provider's is still accepted (iat is backdated); one far ahead is
+// refused with a hint at the clock.
+func TestClientAssertionClockSkew(t *testing.T) {
+	r := newAssertionRig(t, "", Claims{}, nil)
+	r.idp.mu.Lock()
+	r.idp.now = func() time.Time { return r.clk.now().Add(-50 * time.Second) } // the bridge is 50 s fast
+	r.idp.mu.Unlock()
+	if err := enabled(t, r.c); err != nil {
+		t.Fatalf("50 s fast: %v", err)
+	}
+	r2 := newAssertionRig(t, "", Claims{}, nil)
+	r2.idp.mu.Lock()
+	r2.idp.now = func() time.Time { return r2.clk.now().Add(-2 * time.Minute) } // 2 min fast
+	r2.idp.mu.Unlock()
+	err := enabled(t, r2.c)
+	if !errors.Is(err, ErrAuth) || !strings.Contains(err.Error(), "clock skew") {
+		t.Errorf("2 min fast: err = %v, want ErrAuth with a clock hint", err)
+	}
+}
+
+func TestClientAssertionScope(t *testing.T) {
+	for _, scope := range []string{DefaultScope, "openid", ""} {
+		key := newKey(t)
+		clk := &clock{t: time.Date(2026, 12, 28, 20, 0, 0, 0, time.UTC)}
+		idp := &fakeIdP{t: t, trusted: &key.PublicKey, clientID: "pixy-bridge", iss: "pixy-bridge", sub: "pixy-bridge",
+			kid: thumbprint(t, &key.PublicKey), lifetime: 300, now: clk.now, jtis: map[string]bool{}, valid: map[string]bool{}}
+		srv := httptest.NewServer(idp)
+		idp.aud = srv.URL + "/application/o/token/"
+		c, err := New(srv.URL, "pixy", Auth{Mode: AuthClientAssertion, TokenURL: srv.URL + "/application/o/token/", ClientID: "pixy-bridge",
+			KeyFile: writePEM(t, pkcs8(t, key)), Scope: scope, now: clk.now}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.CameraEnabled(context.Background())
+		srv.Close()
+		if len(idp.scopes) == 0 || idp.scopes[0] != scope {
+			t.Errorf("scope %q sent as %q", scope, idp.scopes)
+		}
 	}
 }
 

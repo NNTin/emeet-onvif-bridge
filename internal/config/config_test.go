@@ -192,6 +192,9 @@ func TestFrigateClientAssertion(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := c.FrigateAuth()
+	if a.Scope != "openid profile" {
+		t.Errorf("default scope %q", a.Scope)
+	}
 	if a.Mode != "client-assertion" || a.KeyFile != "/run/credentials/x/frigate-key" || a.KeyID != "pi-1" ||
 		a.Claims.Issuer != "pixy-bridge" || a.Claims.Subject != "frigate-pixy-bridge" ||
 		a.Claims.Audience != "https://auth.example/application/o/frigate/" || a.ClientID != "frigate-client" {
@@ -218,5 +221,16 @@ func TestFrigateCredentialsNeedMode(t *testing.T) {
 	}
 	if _, err := Parse("t", []string{"-frigate-url", "https://frigate.example"}, env(nil), io.Discard); err != nil {
 		t.Errorf("no credentials, mode none: %v", err)
+	}
+}
+
+func TestFrigateScope(t *testing.T) {
+	for _, scope := range []string{"openid", ""} {
+		c, err := Parse("t", []string{"-frigate-url", "https://frigate.example", "-frigate-auth", "client-assertion",
+			"-frigate-token-url", "https://auth.example/t/", "-frigate-client-id", "c", "-frigate-key-file", "/k",
+			"-frigate-scope", scope}, env(nil), io.Discard)
+		if err != nil || c.FrigateAuth().Scope != scope {
+			t.Errorf("-frigate-scope %q: %q, %v", scope, c.FrigateAuth().Scope, err)
+		}
 	}
 }
