@@ -123,16 +123,15 @@ func serve(ctx context.Context, cfg config.Config, getenv func(string) string, c
 	}
 
 	if cfg.FrigateURL != "" {
-		fc, err := frigate.New(cfg.FrigateURL, cfg.FrigateCamera, frigate.Auth{
-			TokenFile: cfg.FrigateTokenFile, User: cfg.FrigateUser, PasswordFile: cfg.FrigatePasswordFile,
-		}, nil)
+		fc, err := frigate.New(cfg.FrigateURL, cfg.FrigateCamera, cfg.FrigateAuth(), nil)
 		if err != nil {
 			return err
 		}
 		f := privacy.New(fc, client, privacy.Options{
 			Interval: cfg.FrigatePoll, Grace: cfg.FrigateGrace, OnDelay: cfg.FrigateOnDelay, Log: log,
 		})
-		log.Info("privacy follows Frigate's camera switch", "frigate", cfg.FrigateURL, "camera", cfg.FrigateCamera)
+		log.Info("privacy follows Frigate's camera switch", "frigate", cfg.FrigateURL, "camera", cfg.FrigateCamera,
+			"auth", cfg.FrigateAuthMode, "user", cfg.FrigateUser)
 		go f.Run(ctx)
 	}
 

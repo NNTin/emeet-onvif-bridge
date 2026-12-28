@@ -132,7 +132,7 @@ func TestFrigate(t *testing.T) {
 	if err != nil || c.FrigateURL != "" || c.FrigateCamera != DefaultFrigateCamera || c.FrigateOnDelay != DefaultFrigateOnDelay {
 		t.Fatalf("defaults: %+v, %v", c, err)
 	}
-	c, err = Parse("t", []string{"-frigate-url", "https://frigate.example:8971", "-frigate-user", "bridge", "-frigate-password-file", "/run/pw"},
+	c, err = Parse("t", []string{"-frigate-url", "https://frigate.example:8971", "-frigate-auth", "frigate-login", "-frigate-user", "bridge", "-frigate-password-file", "/run/pw"},
 		env(map[string]string{"EMEET_ONVIF_BRIDGE_FRIGATE_POLL": "2s", "EMEET_ONVIF_BRIDGE_FRIGATE_ON_DELAY": "0s"}), io.Discard)
 	if err != nil || c.FrigatePoll != 2*time.Second || c.FrigateOnDelay != 0 || c.FrigateUser != "bridge" {
 		t.Errorf("frigate: %+v, %v", c, err)
@@ -140,8 +140,12 @@ func TestFrigate(t *testing.T) {
 	for _, args := range [][]string{
 		{"-frigate-url", "frigate.example"},
 		{"-frigate-url", "http://f", "-frigate-camera", ""},
-		{"-frigate-url", "http://f", "-frigate-token-file", "/t", "-frigate-user", "u", "-frigate-password-file", "/p"},
-		{"-frigate-url", "http://f", "-frigate-user", "u"},
+		{"-frigate-url", "http://f", "-frigate-auth", "magic"},
+		{"-frigate-url", "http://f", "-frigate-auth", "token-file"},
+		{"-frigate-url", "http://f", "-frigate-auth", "frigate-login", "-frigate-user", "u"},
+		{"-frigate-url", "http://f", "-frigate-auth", "basic", "-frigate-password-file", "/p"},
+		{"-frigate-url", "http://f", "-frigate-auth", "client-credentials", "-frigate-user", "u", "-frigate-password-file", "/p", "-frigate-token-url", "https://auth.example/application/o/token/"},
+		{"-frigate-url", "http://f", "-frigate-auth", "client-credentials", "-frigate-user", "u", "-frigate-password-file", "/p", "-frigate-client-id", "c"},
 		{"-frigate-url", "http://f", "-frigate-poll", "10ms"},
 		{"-frigate-url", "http://f", "-frigate-poll", "10s", "-frigate-grace", "5s"},
 		{"-frigate-url", "http://f", "-frigate-on-delay", "-1s"},
@@ -152,5 +156,23 @@ func TestFrigate(t *testing.T) {
 	}
 	if _, err := Parse("t", nil, env(map[string]string{"EMEET_ONVIF_BRIDGE_FRIGATE_GRACE": "soon"}), io.Discard); err == nil {
 		t.Error("accepted a non-duration FRIGATE_GRACE")
+	}
+}
+
+func TestFrigateClientCredentials(t *testing.T) {
+	c, err := Parse("t", []string{"-frigate-url", "https://frigate.example"}, env(map[string]string{
+		"EMEET_ONVIF_BRIDGE_FRIGATE_AUTH":          "client-credentials",
+		"EMEET_ONVIF_BRIDGE_FRIGATE_USER":          "frigate-pixy-bridge",
+		"EMEET_ONVIF_BRIDGE_FRIGATE_PASSWORD_FILE": "/run/credentials/x/frigate-app-password",
+		"EMEET_ONVIF_BRIDGE_FRIGATE_TOKEN_URL":     "https://auth.example/application/o/token/",
+		"EMEET_ONVIF_BRIDGE_FRIGATE_CLIENT_ID":     "frigate-client",
+	}), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := c.FrigateAuth()
+	if a.Mode != "client-credentials" || a.User != "frigate-pixy-bridge" || a.ClientID != "frigate-client" ||
+		a.TokenURL != "https://auth.example/application/o/token/" || a.PasswordFile == "" {
+		t.Errorf("auth = %+v", a)
 	}
 }

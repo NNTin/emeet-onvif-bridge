@@ -17,6 +17,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/NNTin/emeet-onvif-bridge/internal/frigate"
 )
 
 // EnvPrefix prefixes every environment variable the bridge reads.
@@ -100,11 +102,15 @@ type Config struct {
 
 	// Frigate's camera switch as the privacy switch (package privacy).
 	// FrigateURL empty: off; pixyd's privacy mode is then left alone.
-	FrigateURL          string
-	FrigateCamera       string
-	FrigateTokenFile    string // bearer token, re-read before every request
-	FrigateUser         string // Frigate login (POST /api/login)
-	FrigatePasswordFile string
+	FrigateURL    string
+	FrigateCamera string
+	// FrigateAuthMode is one of frigate.Modes; see FrigateAuth.
+	FrigateAuthMode     string
+	FrigateTokenFile    string // token-file: bearer token, re-read before every request
+	FrigateUser         string // frigate-login, client-credentials, basic
+	FrigatePasswordFile string // the user's password or app password
+	FrigateTokenURL     string // client-credentials
+	FrigateClientID     string // client-credentials
 	FrigatePoll         time.Duration
 	FrigateGrace        time.Duration
 	FrigateOnDelay      time.Duration
@@ -186,9 +192,13 @@ func Parse(name string, args []string, getenv func(string) string, output io.Wri
 	float(&c.ZoomSpeed, "zoom-speed", "ZOOM_SPEED", DefaultZoomSpeed, "zoom speed in percent per second")
 	str(&c.FrigateURL, "frigate-url", "FRIGATE_URL", "", "Frigate base URL; when set, the camera's on/off switch in Frigate is the privacy switch (default: off)")
 	str(&c.FrigateCamera, "frigate-camera", "FRIGATE_CAMERA", DefaultFrigateCamera, "Frigate camera name whose switch is followed")
-	str(&c.FrigateTokenFile, "frigate-token-file", "FRIGATE_TOKEN_FILE", "", "file holding a bearer token for Frigate's API, re-read before every request")
-	str(&c.FrigateUser, "frigate-user", "FRIGATE_USER", "", "Frigate user to log in as (any role; use a dedicated viewer)")
-	str(&c.FrigatePasswordFile, "frigate-password-file", "FRIGATE_PASSWORD_FILE", "", "file holding the Frigate user's password")
+	str(&c.FrigateAuthMode, "frigate-auth", "FRIGATE_AUTH", frigate.AuthNone,
+		"how to authenticate to Frigate: "+strings.Join(frigate.Modes, ", "))
+	str(&c.FrigateTokenFile, "frigate-token-file", "FRIGATE_TOKEN_FILE", "", "token-file: file holding a bearer token for Frigate's API, re-read before every request")
+	str(&c.FrigateUser, "frigate-user", "FRIGATE_USER", "", "frigate-login, client-credentials, basic: the user (any Frigate role; use a dedicated viewer)")
+	str(&c.FrigatePasswordFile, "frigate-password-file", "FRIGATE_PASSWORD_FILE", "", "file holding the user's password (frigate-login) or app password (client-credentials, basic)")
+	str(&c.FrigateTokenURL, "frigate-token-url", "FRIGATE_TOKEN_URL", "", "client-credentials: OAuth2 token endpoint, e.g. authentik's https://AUTH-HOST/application/o/token/")
+	str(&c.FrigateClientID, "frigate-client-id", "FRIGATE_CLIENT_ID", "", "client-credentials: OAuth2 client id (of the provider in front of Frigate)")
 	dur(&c.FrigatePoll, "frigate-poll", "FRIGATE_POLL", 3*time.Second, "how often Frigate's switch is read")
 	dur(&c.FrigateGrace, "frigate-grace", "FRIGATE_GRACE", 30*time.Second, "how long Frigate may be unreadable before the camera goes into privacy")
 	dur(&c.FrigateOnDelay, "frigate-on-delay", "FRIGATE_ON_DELAY", DefaultFrigateOnDelay, "how long the switch must read on before the lens opens")
@@ -248,13 +258,12 @@ func Parse(name string, args []string, getenv func(string) string, output io.Wri
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 			return Config{}, fmt.Errorf("-frigate-url %q: not an http(s) URL", c.FrigateURL)
 		}
+		// The client checks the camera name and the authentication settings
+		// for the mode; it does not touch the network.
+		if _, err := frigate.New(c.FrigateURL, c.FrigateCamera, c.FrigateAuth(), nil); err != nil {
+			return Config{}, fmt.Errorf("-frigate-*: %w", err)
+		}
 		switch {
-		case c.FrigateCamera == "":
-			return Config{}, errors.New("-frigate-camera is empty")
-		case c.FrigateTokenFile != "" && c.FrigateUser != "":
-			return Config{}, errors.New("-frigate-token-file and -frigate-user exclude each other")
-		case c.FrigateUser != "" && c.FrigatePasswordFile == "":
-			return Config{}, errors.New("-frigate-user needs -frigate-password-file")
 		case c.FrigatePoll < 500*time.Millisecond || c.FrigatePoll > time.Minute:
 			return Config{}, fmt.Errorf("-frigate-poll %v: must be between 0.5s and 1m", c.FrigatePoll)
 		case c.FrigateGrace < c.FrigatePoll:
@@ -299,4 +308,16 @@ func (c Config) Password(getenv func(string) string) (string, error) {
 		return "", fmt.Errorf("password file %s is empty", path)
 	}
 	return pw, nil
+}
+
+// FrigateAuth returns the Frigate authentication settings.
+func (c Config) FrigateAuth() frigate.Auth {
+	return frigate.Auth{
+		Mode:         c.FrigateAuthMode,
+		TokenFile:    c.FrigateTokenFile,
+		User:         c.FrigateUser,
+		PasswordFile: c.FrigatePasswordFile,
+		TokenURL:     c.FrigateTokenURL,
+		ClientID:     c.FrigateClientID,
+	}
 }

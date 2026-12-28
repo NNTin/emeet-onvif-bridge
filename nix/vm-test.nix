@@ -1,27 +1,58 @@
 # NixOS VM test: the module with go2rtc and fake-pixyd on "camera", and a
 # Frigate-like client on "client", which also serves a fake Frigate API whose
-# camera switch the bridge follows.
+# camera switch the bridge follows, reached with an OAuth2 client-credentials
+# token.
 { self, packages }:
 let
   password = "vm-test-password-1";
-  frigateToken = "vm-frigate-token-1";
-  # GET /api/config with cameras.pixy.enabled from /run/frigate-enabled,
-  # behind a bearer token, like Frigate behind an authenticating proxy.
+  appPassword = "vm-app-password-1";
+  # An authentik-like token endpoint (client-credentials grant with the
+  # service account's app password, JWTs valid for 20 s) and Frigate's
+  # GET /api/config behind it, with cameras.pixy.enabled from
+  # /run/frigate-enabled. A request without a valid token gets the 302 to
+  # the login page, like authentik's forward auth.
   fakeFrigate = builtins.toFile "fake-frigate.py" ''
-    import http.server, json
+    import http.server, json, secrets, time, urllib.parse
+
+    tokens = {}  # token -> expiry
+    issued = 0
 
     class H(http.server.BaseHTTPRequestHandler):
-        def do_GET(self):
-            if self.headers.get("Authorization") != "Bearer ${frigateToken}":
-                self.send_response(401); self.end_headers(); return
-            if self.path != "/api/config":
-                self.send_response(404); self.end_headers(); return
-            on = open("/run/frigate-enabled").read().strip() == "true"
-            body = json.dumps({"cameras": {"pixy": {"enabled": on}}}).encode()
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
+        def reply(self, code, body=None, location=None):
+            self.send_response(code)
+            if location:
+                self.send_header("Location", location)
+            if body is not None:
+                self.send_header("Content-Type", "application/json")
             self.end_headers()
-            self.wfile.write(body)
+            if body is not None:
+                self.wfile.write(json.dumps(body).encode())
+
+        def do_POST(self):
+            global issued
+            if self.path != "/application/o/token/":
+                return self.reply(404)
+            n = int(self.headers.get("Content-Length", "0"))
+            form = urllib.parse.parse_qs(self.rfile.read(n).decode())
+            want = {"grant_type": "client_credentials", "client_id": "vm-client",
+                    "username": "frigate-pixy-bridge", "password": "${appPassword}"}
+            if any(form.get(k) != [v] for k, v in want.items()):
+                return self.reply(400, {"error": "invalid_grant"})
+            token = secrets.token_hex(16)
+            tokens[token] = time.time() + 20
+            issued += 1
+            self.reply(200, {"access_token": token, "token_type": "Bearer", "expires_in": 20})
+
+        def do_GET(self):
+            if self.path == "/issued":
+                return self.reply(200, {"issued": issued})
+            if self.path != "/api/config":
+                return self.reply(404)
+            auth = self.headers.get("Authorization", "")
+            if not (auth.startswith("Bearer ") and tokens.get(auth[7:], 0) > time.time()):
+                return self.reply(302, location="http://client:5000/flows/login")
+            on = open("/run/frigate-enabled").read().strip() == "true"
+            self.reply(200, {"cameras": {"pixy": {"enabled": on}}})
 
     http.server.HTTPServer(("0.0.0.0", 5000), H).serve_forever()
   '';
@@ -38,7 +69,7 @@ in
       # requires.
       systemd.tmpfiles.rules = [
         "f /run/onvif-password 0600 root root - ${password}"
-        "f /run/frigate-token 0600 root root - ${frigateToken}"
+        "f /run/frigate-app-password 0600 root root - ${appPassword}"
       ];
 
       systemd.services.fake-pixyd = {
@@ -57,7 +88,11 @@ in
         logLevel = "debug";
         frigate = {
           url = "http://client:5000";
-          tokenFile = "/run/frigate-token";
+          auth = "client-credentials";
+          tokenUrl = "http://client:5000/application/o/token/";
+          clientId = "vm-client";
+          user = "frigate-pixy-bridge";
+          passwordFile = "/run/frigate-app-password";
         };
       };
 
@@ -85,6 +120,7 @@ in
     };
 
   testScript = ''
+    import json
     import shlex
 
     pw = "${password}"
@@ -173,8 +209,11 @@ in
         client.wait_until_succeeds(
             "test \"$(curl -s -o /dev/null -w '%{http_code}' --digest -u "
             + shlex.quote(f"onvif:{pw}") + " " + snapshot + ")\" = 200", timeout=30)
-        camera.fail("grep -rl ${frigateToken} /etc/systemd/system/")
-        camera.succeed("printf %s ${frigateToken} >/tmp/token")
+        # JWTs live 20 s and are renewed after 16 s: renewals happened.
+        issued = json.loads(client.succeed("curl -fsS http://127.0.0.1:5000/issued"))["issued"]
+        assert issued >= 2, issued
+        camera.fail("grep -rl ${appPassword} /etc/systemd/system/")
+        camera.succeed("printf %s ${appPassword} >/tmp/token")
         camera.fail("cat /proc/[0-9]*/cmdline | tr '\\0' ' ' | grep -F -f /tmp/token")
   '';
 }

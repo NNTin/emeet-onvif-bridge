@@ -100,7 +100,7 @@ func TestBearerTokenFileIsReread(t *testing.T) {
 	f := &fakeFrigate{token: "first"}
 	f.enabled.Store(true)
 	tokenFile := secret(t, "first")
-	c, _ := New(serve(t, f), "pixy", Auth{TokenFile: tokenFile}, nil)
+	c, _ := New(serve(t, f), "pixy", Auth{Mode: AuthTokenFile, TokenFile: tokenFile}, nil)
 	if on, err := c.CameraEnabled(context.Background()); err != nil || !on {
 		t.Fatalf("CameraEnabled = %v, %v", on, err)
 	}
@@ -118,7 +118,7 @@ func TestBearerTokenFileIsReread(t *testing.T) {
 func TestLoginAndRelogin(t *testing.T) {
 	f := &fakeFrigate{user: "onvif-bridge", password: "pw"}
 	f.enabled.Store(true)
-	c, _ := New(serve(t, f), "pixy", Auth{User: "onvif-bridge", PasswordFile: secret(t, "pw")}, nil)
+	c, _ := New(serve(t, f), "pixy", Auth{Mode: AuthFrigateLogin, User: "onvif-bridge", PasswordFile: secret(t, "pw")}, nil)
 	for range 3 {
 		if on, err := c.CameraEnabled(context.Background()); err != nil || !on {
 			t.Fatalf("CameraEnabled = %v, %v", on, err)
@@ -139,7 +139,7 @@ func TestLoginAndRelogin(t *testing.T) {
 
 func TestWrongPassword(t *testing.T) {
 	f := &fakeFrigate{user: "onvif-bridge", password: "pw"}
-	c, _ := New(serve(t, f), "pixy", Auth{User: "onvif-bridge", PasswordFile: secret(t, "wrong")}, nil)
+	c, _ := New(serve(t, f), "pixy", Auth{Mode: AuthFrigateLogin, User: "onvif-bridge", PasswordFile: secret(t, "wrong")}, nil)
 	if _, err := c.CameraEnabled(context.Background()); !errors.Is(err, ErrAuth) {
 		t.Errorf("err = %v, want ErrAuth", err)
 	}
@@ -158,10 +158,14 @@ func TestNewValidates(t *testing.T) {
 		url, camera string
 		auth        Auth
 	}{
-		"bad URL":               {"ftp://x", "pixy", Auth{}},
-		"no camera":             {"http://x", "", Auth{}},
-		"token and user":        {"http://x", "pixy", Auth{TokenFile: "/t", User: "u", PasswordFile: "/p"}},
-		"user without password": {"http://x", "pixy", Auth{User: "u"}},
+		"bad URL":                    {"ftp://x", "pixy", Auth{}},
+		"no camera":                  {"http://x", "", Auth{}},
+		"unknown mode":               {"http://x", "pixy", Auth{Mode: "magic"}},
+		"token-file without file":    {"http://x", "pixy", Auth{Mode: AuthTokenFile}},
+		"login without password":     {"http://x", "pixy", Auth{Mode: AuthFrigateLogin, User: "u"}},
+		"basic without user":         {"http://x", "pixy", Auth{Mode: AuthBasic, PasswordFile: "/p"}},
+		"client-credentials no id":   {"http://x", "pixy", Auth{Mode: AuthClientCredentials, User: "u", PasswordFile: "/p", TokenURL: "https://auth.example/token/"}},
+		"client-credentials bad url": {"http://x", "pixy", Auth{Mode: AuthClientCredentials, User: "u", PasswordFile: "/p", ClientID: "c", TokenURL: "auth.example"}},
 	} {
 		if _, err := New(tc.url, tc.camera, tc.auth, nil); err == nil {
 			t.Errorf("%s: accepted", name)
