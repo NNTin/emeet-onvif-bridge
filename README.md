@@ -5,9 +5,10 @@ An ONVIF-compatible front end for an EMEET PIXY camera driven by
 [Frigate](https://frigate.video) can add the camera and control it with ONVIF
 PTZ. Design: [#5](https://github.com/NNTin/emeet-onvif-bridge/issues/5).
 
-> Status: work in progress. Steps 1 and 2 of 5 are in place: the pixyd
-> client with its consumer contract, and the ONVIF Device and Media services
-> with WS-UsernameToken authentication. PTZ follows in step 3.
+> Status: work in progress. Steps 1 to 3 of 5 are in place: the pixyd
+> client with its consumer contract, the ONVIF Device and Media services
+> with WS-UsernameToken authentication, and the ONVIF PTZ service. The
+> RTSP stream (go2rtc) and the NixOS module follow in step 4.
 
 ## How it fits together
 
@@ -25,8 +26,13 @@ an SSH local forward to the daemon.
 - Tilt is never sent below -84° (`pixyd.TiltSafeMin`): at -85° and below the
   firmware's tilt-down privacy trap covers the lens. Enforced in
   `internal/pixyd`.
-- PTZ is refused while emeet-pixyd reports privacy or tracking mode. Enforced
-  by the ONVIF PTZ service (step 3, #8).
+- PTZ is refused while emeet-pixyd reports privacy or tracking mode, or the
+  camera offline. The PTZ service (`internal/onvif/ptz.go`) reads the daemon
+  status before every move, and once a second during a continuous move,
+  which then stops. Reading the status and `Stop` always work.
+- The PTZ tilt range ends at -84° too: the absolute Y range starts at
+  -0.9333, and relative and continuous moves stop there. `GotoPreset`
+  refuses a preset (saved outside the bridge) with a lower tilt.
 
 ## Usage
 
@@ -38,9 +44,29 @@ printf '%s\n' 'a-dedicated-password' > onvif-password && chmod 600 onvif-passwor
 ```
 
 ONVIF endpoints (SOAP 1.2, WS-UsernameToken with PasswordDigest or
-PasswordText): `/onvif/device_service` and `/onvif/media_service` on the
-listen port. `GetSystemDateAndTime` is the only operation answered without
+PasswordText): `/onvif/device_service`, `/onvif/media_service` and
+`/onvif/ptz_service` on the listen port. `GetSystemDateAndTime` is the only operation answered without
 credentials; anything not implemented gets an `ActionNotSupported` fault.
+
+### PTZ
+
+One PTZ node and configuration, in the generic spaces: absolute position
+(pan -1..1 = -150..150°, tilt -0.9333..1 = -84..90°, zoom 0..1 = 100..150%),
+relative translation and continuous velocity (-1..1). Frigate finds the
+features `pt`, `zoom`, `pt-r`, `zoom-r` and `zoom-a`; FOV relative moves
+(`pt-r-fov`, needed for autotracking) are not offered yet.
+
+- emeet-pixyd only moves to absolute positions, so `ContinuousMove` is
+  emulated: the bridge steps the axes every 150 ms at velocity × the motor
+  speed until `Stop`, the end of the range or the timeout (`Timeout`, by
+  default 10 s).
+- emeet-pixyd does not report whether the motors move. `GetStatus` reports
+  `MOVING` while a continuous move runs and for the estimated travel time of
+  a discrete move, from `-pan-speed`, `-tilt-speed` and `-zoom-speed`.
+- Presets are emeet-pixyd's presets (at most 16); the preset token is its
+  name (1-32 characters, no whitespace). `SetPreset` without a name picks
+  `preset1`, `preset2`, ...; with an existing preset's token it overwrites it.
+- The home position is the center (`GotoHomePosition`); it is fixed.
 
 Use credentials dedicated to the bridge: Frigate's Add camera dialog puts
 them into the stream URL, which ends up in Frigate's log. The same user and
@@ -61,6 +87,8 @@ to (Frigate's pod has no DNS), unless `-advertise-host` sets one.
 | `-rtsp-port` | `EMEET_ONVIF_BRIDGE_RTSP_PORT` | `8554` |
 | `-rtsp-path` | `EMEET_ONVIF_BRIDGE_RTSP_PATH` | `pixy` |
 | `-video-width`, `-video-height`, `-video-frame-rate` | `EMEET_ONVIF_BRIDGE_VIDEO_*` | `640`, `360`, `30` (reported in the media profile) |
+| `-pan-speed`, `-tilt-speed` | `EMEET_ONVIF_BRIDGE_PAN_SPEED`, `..._TILT_SPEED` | `60`, `45` degrees per second (estimates) |
+| `-zoom-speed` | `EMEET_ONVIF_BRIDGE_ZOOM_SPEED` | `20` zoom percent per second (estimate) |
 | `-log-level` | `EMEET_ONVIF_BRIDGE_LOG_LEVEL` | `info` |
 
 The password is only read from a file, never from a flag or an environment
@@ -75,7 +103,7 @@ go generate ./...                          # regenerate the pixyd client
 go test -tags pact ./internal/pixyd/       # consumer contract tests (cgo + libpact_ffi)
 scripts/verify-contract.sh                 # pact against the pinned provider spec
 tests/frigate-onvif/run.sh                 # Frigate's ONVIF library against the bridge (uv or onvif-zeep-async)
-go run ./cmd/fake-pixyd                    # an in-memory emeet-pixyd for local runs
+go run ./cmd/fake-pixyd                    # an in-memory emeet-pixyd for local runs (test control under /fake/)
 ```
 
 See [contracts/README.md](contracts/README.md) for the contract tests and

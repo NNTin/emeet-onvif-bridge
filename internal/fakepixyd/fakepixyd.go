@@ -57,6 +57,13 @@ func (d *Daemon) Position() (pan, tilt, zoom int) {
 	return d.pos.Pan, d.pos.Tilt, d.pos.Zoom
 }
 
+// SetPosition sets the current position.
+func (d *Daemon) SetPosition(pan, tilt, zoom int) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.pos = position{Pan: pan, Tilt: tilt, Zoom: zoom}
+}
+
 // Moves returns the move commands received, e.g. "pan 20".
 func (d *Daemon) Moves() []string {
 	d.mu.Lock()
@@ -110,6 +117,25 @@ func (d *Daemon) mux() *http.ServeMux {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.Write(d.spec)
+	})
+	// Test control, not part of emeet-pixyd's API.
+	m.HandleFunc("POST /fake/mode/{mode}", func(w http.ResponseWriter, r *http.Request) {
+		switch mode := r.PathValue("mode"); mode {
+		case "idle", "tracking", "privacy":
+			d.SetMode(mode)
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.Error(w, "unknown mode", http.StatusBadRequest)
+		}
+	})
+	m.HandleFunc("POST /fake/online/{online}", func(w http.ResponseWriter, r *http.Request) {
+		d.SetOnline(r.PathValue("online") == "true")
+		w.WriteHeader(http.StatusNoContent)
+	})
+	m.HandleFunc("GET /fake/state", func(w http.ResponseWriter, _ *http.Request) {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		writeJSON(w, 200, map[string]any{"mode": d.mode, "online": d.online, "ptz": d.pos, "moves": append([]string{}, d.moves...)})
 	})
 	m.HandleFunc("GET /api/status", func(w http.ResponseWriter, _ *http.Request) {
 		d.mu.Lock()

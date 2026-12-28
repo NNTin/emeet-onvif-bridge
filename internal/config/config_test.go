@@ -55,13 +55,22 @@ func TestValidation(t *testing.T) {
 		{"-advertise-port", "70000"},
 		{"-rtsp-port", "0"},
 		{"-video-width", "0"},
+		{"-pan-speed", "0"},
+		{"-tilt-speed", "-5"},
+		{"-zoom-speed", "NaN"},
 	} {
 		if _, err := Parse("t", args, env(nil), io.Discard); err == nil {
 			t.Errorf("Parse(%v) accepted", args)
 		}
 	}
-	if _, err := Parse("t", nil, env(map[string]string{"EMEET_ONVIF_BRIDGE_RTSP_PORT": "x"}), io.Discard); err == nil {
-		t.Error("accepted a non-numeric environment value")
+	for _, key := range []string{"EMEET_ONVIF_BRIDGE_RTSP_PORT", "EMEET_ONVIF_BRIDGE_PAN_SPEED"} {
+		if _, err := Parse("t", nil, env(map[string]string{key: "x"}), io.Discard); err == nil {
+			t.Errorf("accepted a non-numeric %s", key)
+		}
+	}
+	if c, err := Parse("t", []string{"-tilt-speed", "30.5"}, env(map[string]string{"EMEET_ONVIF_BRIDGE_PAN_SPEED": "90"}), io.Discard); err != nil ||
+		c.PanSpeed != 90 || c.TiltSpeed != 30.5 || c.ZoomSpeed != DefaultZoomSpeed {
+		t.Errorf("speeds: %+v, %v", c, err)
 	}
 	c, err := Parse("t", []string{"-advertise-host", "192.0.2.10", "-rtsp-port", "554"},
 		env(map[string]string{"EMEET_ONVIF_BRIDGE_RTSP_HOST": "192.0.2.20"}), io.Discard)

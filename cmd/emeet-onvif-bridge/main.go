@@ -101,6 +101,7 @@ func serve(ctx context.Context, cfg config.Config, getenv func(string) string, c
 		SnapshotPath:  onvif.SnapshotPath,
 		Video:         onvif.Video{Width: cfg.VideoWidth, Height: cfg.VideoHeight, FrameRate: cfg.VideoFrameRate},
 		Pixyd:         client,
+		PTZ:           onvif.PTZOptions{PanSpeed: cfg.PanSpeed, TiltSpeed: cfg.TiltSpeed, ZoomSpeed: cfg.ZoomSpeed},
 		Hostname:      hostname,
 		BridgeVersion: version,
 		Log:           log,
