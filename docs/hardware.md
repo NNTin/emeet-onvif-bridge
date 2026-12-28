@@ -62,3 +62,48 @@ README):
   relative moves, absolute zoom, `SetPreset`, `GotoPreset`, `RemovePreset`,
   `GotoHomePosition`, and the refusal in privacy mode (the position did not
   change).
+
+## Video
+
+Measured on 2026-12-28 on the persistent setup: the wired PIXY on the Pi 4
+(4 cores), emeet-pixyd 551b6b3 (multi-client streaming), the bridge at
+b5ef7c5, go2rtc 1.9.14 and Frigate 0.18.4. The camera was out of privacy
+for 6 minutes, in the evening with room lighting. The full report is in
+[#5](https://github.com/NNTin/emeet-onvif-bridge/issues/5#issuecomment-8166312262).
+
+CPU on the Pi while streaming, with Frigate the only RTSP client
+(`/proc/PID/stat` over 15-30 s):
+
+| Process | CPU |
+| --- | --- |
+| pixyd's ffmpeg (MJPEG in, re-encoded MJPEG scaled to 640 wide) | 98 % of one core (about 25 % of the Pi) |
+| go2rtc (MJPEG over HTTP to JPEG over RTP) | 58 % of one core |
+| emeet-pixyd | 2.6 % |
+| bridge | 0 % |
+
+The load average was about 2.2 and the SoC about 58 °C after a few minutes:
+streaming all the time takes about 1.6 of the 4 cores.
+
+| Path | Rate |
+| --- | --- |
+| pixyd to go2rtc (loopback, multipart MJPEG) | 180-230 KB/s (1.5-1.8 Mbit/s) |
+| go2rtc to Frigate (RTSP, JPEG over RTP, TCP) | about 235 KB/s (1.9 Mbit/s) |
+
+Frames average 11.2 KB at 640x360.
+
+- **Frame rate:** a second reader on pixyd's stream counted 399 frames in
+  20 s. That is 19.9 new pictures/s, all distinct, with frame gaps of 51 ms
+  median, 65 ms p95 and 74 ms max. The bridge therefore reports 20 fps in its
+  media profile (`-video-frame-rate`, the module's `video.frameRate`). The
+  rate may depend on the light.
+- **Frigate, software decoding** (`hwaccel_args: []` for `pixy`):
+  - detect runs at 5 fps, with Frigate's ffmpeg at about 2 % CPU;
+  - the first frames arrive about 25 s after privacy is turned off
+    (ffmpeg's retry).
+- **Frigate, VAAPI** (`preset-vaapi`): fails on this MJPEG stream with
+  go2rtc 1.9.14, as with 1.11. It logs "Failed to sync surface", then
+  "hwdownload: Failed to download frame", and ffmpeg restarts every minute
+  or so. Keep `hwaccel_args: []` for this camera.
+- **Several readers:** with go2rtc reading and a second reader attached, a
+  single pixyd ffmpeg served both. Frigate stayed at 5 fps and go2rtc's input
+  kept flowing, so a second reader no longer takes Frigate's stream.

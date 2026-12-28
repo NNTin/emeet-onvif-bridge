@@ -104,7 +104,7 @@ to (Frigate's pod has no DNS), unless `-advertise-host` sets one.
 | `-rtsp-host` | `EMEET_ONVIF_BRIDGE_RTSP_HOST` | the advertised host. For go2rtc on another machine than the bridge; unsupported and untested for now (#1) |
 | `-rtsp-port` | `EMEET_ONVIF_BRIDGE_RTSP_PORT` | `8554` |
 | `-rtsp-path` | `EMEET_ONVIF_BRIDGE_RTSP_PATH` | `pixy` |
-| `-video-width`, `-video-height`, `-video-frame-rate` | `EMEET_ONVIF_BRIDGE_VIDEO_*` | `640`, `360`, `30` (reported in the media profile) |
+| `-video-width`, `-video-height`, `-video-frame-rate` | `EMEET_ONVIF_BRIDGE_VIDEO_*` | `640`, `360`, `20` (reported in the media profile; emeet-pixyd delivers about 20 new pictures/s) |
 | `-pan-speed`, `-tilt-speed` | `EMEET_ONVIF_BRIDGE_PAN_SPEED`, `..._TILT_SPEED` | `50`, `50` degrees per second (measured, see [docs/hardware.md](docs/hardware.md)) |
 | `-zoom-speed` | `EMEET_ONVIF_BRIDGE_ZOOM_SPEED` | `100` zoom percent per second (measured) |
 | `-snapshot-source` | `EMEET_ONVIF_BRIDGE_SNAPSHOT_SOURCE` | `http://127.0.0.1:1984/api/frame.jpeg?src=RTSP_PATH` (go2rtc); `off` disables snapshots |
@@ -198,7 +198,8 @@ Tested with Frigate 0.18.4.
    ```
 
 3. The stream is MJPEG. With Frigate's global `preset-vaapi`, the VAAPI
-   decoder fails on it every 30 s or so ("Failed to sync surface"); decode
+   decoder fails on it every 30 s or so ("Failed to sync surface", seen with
+   go2rtc 1.9.14 and 1.11; see [docs/hardware.md](docs/hardware.md)); decode
    it in software, which costs about 2 % of a CPU at 640x360 and 5 fps:
 
    ```yaml

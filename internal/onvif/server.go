@@ -146,7 +146,7 @@ func New(opts Options) (*Server, error) {
 		opts.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
 	if opts.Video.Width == 0 {
-		opts.Video = Video{Width: 640, Height: 360, FrameRate: 30}
+		opts.Video = Video{Width: 640, Height: 360, FrameRate: 20}
 	}
 	s := &Server{
 		opts:     opts,

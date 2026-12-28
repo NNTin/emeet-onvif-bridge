@@ -20,6 +20,9 @@ func TestDefaults(t *testing.T) {
 	if c.PixydURL != DefaultPixydURL || c.Listen != DefaultListen || c.LogLevel != slog.LevelInfo {
 		t.Errorf("config = %+v", c)
 	}
+	if c.VideoWidth != 640 || c.VideoHeight != 360 || c.VideoFrameRate != 20 {
+		t.Errorf("video %dx%d at %d fps, want 640x360 at 20", c.VideoWidth, c.VideoHeight, c.VideoFrameRate)
+	}
 }
 
 func TestEnvAndFlagPrecedence(t *testing.T) {
