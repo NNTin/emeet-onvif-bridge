@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/NNTin/emeet-onvif-bridge/internal/onvif/soap"
@@ -115,6 +116,8 @@ type Server struct {
 
 // New returns a server with the Device and Media services.
 func New(opts Options) (*Server, error) {
+	opts.Credentials.Username = strings.TrimSpace(opts.Credentials.Username)
+	opts.Credentials.Password = strings.TrimSpace(opts.Credentials.Password)
 	if opts.Credentials.Username == "" || opts.Credentials.Password == "" {
 		return nil, errors.New("onvif: a username and a password are required")
 	}

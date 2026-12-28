@@ -145,6 +145,12 @@ func TestNewRequiresCredentials(t *testing.T) {
 	}
 }
 
+// A password read with surrounding whitespace matches what clients send.
+func TestCredentialsAreTrimmed(t *testing.T) {
+	b := newTestBridge(t, func(o *Options) { o.Credentials.Password = " " + testPassword + "\n" })
+	b.call(DevicePath, `<tds:GetDeviceInformation/>`).ok(t)
+}
+
 func TestSystemDateAndTimeNeedsNoAuth(t *testing.T) {
 	b := newTestBridge(t, func(o *Options) {
 		o.Now = func() time.Time { return time.Date(2026, 12, 28, 15, 4, 5, 0, time.UTC) }

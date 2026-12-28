@@ -111,6 +111,12 @@ func TestText(t *testing.T) {
 	if err := v.Verify(noType); err != nil {
 		t.Fatal(err)
 	}
+	if err := v.Verify(textToken(" onvif\n", "\n  s3cret  ")); err != nil {
+		t.Errorf("surrounding whitespace: %v", err)
+	}
+	if err := v.Verify(textToken("onvif", "s3 cret")); !errors.Is(err, ErrRejected) {
+		t.Errorf("inner whitespace accepted: %v", err)
+	}
 	if err := v.Verify(textToken("onvif", "wrong")); !errors.Is(err, ErrRejected) {
 		t.Errorf("wrong text password: %v", err)
 	}

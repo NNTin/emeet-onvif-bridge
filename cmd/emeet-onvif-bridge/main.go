@@ -128,6 +128,10 @@ func serve(ctx context.Context, cfg config.Config, getenv func(string) string, c
 		Addr:              cfg.Listen,
 		Handler:           mux,
 		ReadHeaderTimeout: 10 * time.Second,
+		// SOAP requests are small (at most 1 MiB is read); slow clients
+		// must not hold connections open.
+		ReadTimeout: 30 * time.Second,
+		IdleTimeout: 2 * time.Minute,
 	}
 	errc := make(chan error, 1)
 	go func() { errc <- srv.ListenAndServe() }()

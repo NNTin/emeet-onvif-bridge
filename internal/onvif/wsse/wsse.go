@@ -91,6 +91,8 @@ func (v *Verifier) Verify(t *UsernameToken) error {
 	if t == nil {
 		return ErrMissing
 	}
+	// Surrounding whitespace is ignored in the received user name and
+	// password, as config.Password ignores it in the password file.
 	userOK := equal(strings.TrimSpace(t.Username), v.creds.Username)
 	password := strings.TrimSpace(t.Password.Value)
 	now := v.now()
