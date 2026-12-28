@@ -279,6 +279,12 @@ Privacy is the safe state:
   pixyd itself (its web UI or automatic mode) while the camera is on in
   Frigate is respected until the camera is switched off and on in Frigate.
   Tracking is left alone.
+- While the camera is off, hand-gesture control is switched off too, best
+  effort (what a gesture does in privacy mode is undocumented): with
+  `POST /api/gesture-off`, then read back with `POST /api/sync` and the
+  status. A camera that does not take it (the known limitation above) is
+  logged once and not retried until gesture control reads off or the camera
+  is switched on and off again in Frigate; privacy does not depend on it.
 - A bridge restart while the camera is on and open sends nothing, so there
   is no privacy blip. A failed write (pixyd unreachable, the camera
   unplugged) is retried on the next poll.

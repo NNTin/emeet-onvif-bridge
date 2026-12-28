@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -323,4 +325,84 @@ func TestTokenFailureLeadsToPrivacyAfterGrace(t *testing.T) {
 		r.tick(interval)
 	}
 	r.wantMode("idle")
+}
+
+func (r *rig) gestureOffs() int {
+	n := 0
+	for _, c := range r.pixyd.GestureCommands() {
+		if c == "gesture-off" {
+			n++
+		}
+	}
+	return n
+}
+
+// Privacy switches hand-gesture control off too, and reads it back.
+func TestPrivacySwitchesGestureOff(t *testing.T) {
+	r := newRig(t, true, "idle")
+	r.pixyd.SetGesture(true)
+	r.tick(0)
+	r.tick(onDelay)
+	if !r.pixyd.Gesture() || r.gestureOffs() != 0 {
+		t.Fatal("gesture control touched while the camera is on in Frigate")
+	}
+	r.sw.on = false
+	r.tick(interval)
+	r.wantMode("privacy")
+	if r.pixyd.Gesture() || r.gestureOffs() != 1 || r.pixyd.Syncs() != 1 {
+		t.Fatalf("gesture %v, %d gesture-off, %d syncs", r.pixyd.Gesture(), r.gestureOffs(), r.pixyd.Syncs())
+	}
+	r.tick(interval)
+	if r.gestureOffs() != 1 {
+		t.Errorf("%d gesture-off while already off", r.gestureOffs())
+	}
+	// Switched on in pixyd's UI while in privacy: switched off again.
+	r.pixyd.SetGesture(true)
+	r.tick(interval)
+	if r.pixyd.Gesture() || r.gestureOffs() != 2 {
+		t.Errorf("gesture %v after %d gesture-off", r.pixyd.Gesture(), r.gestureOffs())
+	}
+}
+
+// The real firmware ignores gesture-off: logged once, not retried every
+// poll, retried after the switch went on and off again. Privacy holds.
+func TestPrivacyGestureOffIgnored(t *testing.T) {
+	var logs strings.Builder
+	r := newRig(t, false, "idle")
+	r.f.opts.Log = slog.New(slog.NewTextHandler(&logs, nil))
+	r.pixyd.SetGesture(true)
+	r.pixyd.SetIgnoreGestureWrites(true)
+	for range 5 {
+		r.tick(interval)
+	}
+	r.wantMode("privacy")
+	if !r.pixyd.Gesture() || r.gestureOffs() != 1 {
+		t.Fatalf("gesture %v, %d gesture-off, want one try", r.pixyd.Gesture(), r.gestureOffs())
+	}
+	if n := strings.Count(logs.String(), "did not accept gesture-off"); n != 1 {
+		t.Errorf("%d warnings: %s", n, logs.String())
+	}
+	r.sw.on = true
+	r.tick(interval)
+	r.sw.on = false
+	r.tick(interval)
+	if r.gestureOffs() != 2 {
+		t.Errorf("%d gesture-off after off-on-off, want 2", r.gestureOffs())
+	}
+}
+
+func TestGestureLeftAloneWhileOffline(t *testing.T) {
+	r := newRig(t, false, "privacy")
+	r.pixyd.SetGesture(true)
+	r.pixyd.SetOnline(false)
+	r.tick(interval)
+	r.tick(interval)
+	if r.gestureOffs() != 0 {
+		t.Errorf("%d gesture-off while offline", r.gestureOffs())
+	}
+	r.pixyd.SetOnline(true)
+	r.tick(interval)
+	if r.pixyd.Gesture() {
+		t.Error("gesture control still on after the camera came back")
+	}
 }

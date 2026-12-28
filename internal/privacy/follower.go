@@ -19,6 +19,11 @@
 //     off and on again in Frigate.
 //   - Tracking, which keeps the lens open, is left alone while the switch is
 //     on.
+//   - While the switch is off, hand-gesture control is switched off too
+//     (best effort): what a gesture does in privacy mode is undocumented.
+//     The setting is read back from the camera (sync, then status); the
+//     firmware has been seen to ignore gesture-off, which is logged once and
+//     not retried until gesture control reads off or the switch goes on.
 //
 // Writes that fail (pixyd unreachable, or 503 device.not_found while the
 // camera is unplugged) are retried on the next poll.
@@ -45,6 +50,8 @@ type Camera interface {
 	Status(ctx context.Context) (pixyd.Status, error)
 	EnablePrivacy(ctx context.Context) (pixyd.MoveResult, error)
 	Idle(ctx context.Context) (pixyd.MoveResult, error)
+	DisableGesture(ctx context.Context) (pixyd.MoveResult, error)
+	Sync(ctx context.Context) (pixyd.MoveResult, error)
 }
 
 // DefaultOnDelay is the suggested Options.OnDelay.
@@ -106,7 +113,10 @@ type Follower struct {
 	armed    bool      // the lens should be opened once want is stable
 	pixydOK  bool      // pixyd answered the last status read
 	respect  bool      // logged that a privacy set elsewhere is respected
-	why      string    // reason for the current want, for the log
+	// gestureStuck: the camera did not take gesture-off; not retried until
+	// gesture control reads off or the switch goes on.
+	gestureStuck bool
+	why          string // reason for the current want, for the log
 }
 
 // New returns a follower. Run starts it.
@@ -154,19 +164,22 @@ func (f *Follower) step(ctx context.Context) {
 
 	if !f.want {
 		f.respect = false
+		if !st.Online || !st.Controllable {
+			// The writes would fail; pixyd re-asserts its intent when the
+			// camera comes back, and the next poll corrects it.
+			return
+		}
 		if st.Mode != pixyd.ModePrivacy {
-			if !st.Online || !st.Controllable {
-				// The write would fail; pixyd re-asserts its intent when the
-				// camera comes back, and the next poll corrects it.
-				return
-			}
 			f.opts.Log.Info("privacy: covering the lens", "reason", f.why, "mode", st.Mode)
 			if _, err := f.cam.EnablePrivacy(sctx); err != nil {
 				f.opts.Log.Warn("privacy: could not cover the lens; retrying", "error", err)
+				return
 			}
 		}
+		f.gestureOff(sctx, st.Gesture)
 		return
 	}
+	f.gestureStuck = false
 
 	switch {
 	case st.Mode != pixyd.ModePrivacy:
@@ -190,6 +203,38 @@ func (f *Follower) step(ctx context.Context) {
 			return
 		}
 		f.armed = false
+	}
+}
+
+// gestureOff switches hand-gesture control off while the camera is to be in
+// privacy, and reads the setting back. Best effort: privacy does not
+// depend on it.
+func (f *Follower) gestureOff(ctx context.Context, on bool) {
+	if !on {
+		f.gestureStuck = false
+		return
+	}
+	if f.gestureStuck {
+		return
+	}
+	f.opts.Log.Info("privacy: switching gesture control off")
+	if _, err := f.cam.DisableGesture(ctx); err != nil {
+		f.opts.Log.Warn("privacy: could not switch gesture control off; retrying", "error", err)
+		return
+	}
+	if _, err := f.cam.Sync(ctx); err != nil {
+		f.opts.Log.Warn("privacy: gesture-off sent, but the camera's setting could not be read back; retrying", "error", err)
+		return
+	}
+	st, err := f.cam.Status(ctx)
+	if err != nil {
+		f.opts.Log.Warn("privacy: gesture-off sent, but the camera's setting could not be read back; retrying", "error", err)
+		return
+	}
+	if st.Gesture {
+		f.opts.Log.Warn("privacy: the camera did not accept gesture-off; gesture control stays on in privacy mode " +
+			"(known firmware/pixyd limitation; switch it off with the camera's own app)")
+		f.gestureStuck = true
 	}
 }
 
