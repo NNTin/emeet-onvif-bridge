@@ -176,6 +176,26 @@ let
       "-frigate-client-id"
       cfg.frigate.clientId
     ]
+    ++ optionals (cfg.frigate.keyFile != null) [
+      "-frigate-key-file"
+      "%d/frigate-key"
+    ]
+    ++ optionals (cfg.frigate.keyId != null) [
+      "-frigate-key-id"
+      cfg.frigate.keyId
+    ]
+    ++ optionals (cfg.frigate.jwtIssuer != null) [
+      "-frigate-jwt-issuer"
+      cfg.frigate.jwtIssuer
+    ]
+    ++ optionals (cfg.frigate.jwtSubject != null) [
+      "-frigate-jwt-subject"
+      cfg.frigate.jwtSubject
+    ]
+    ++ optionals (cfg.frigate.jwtAudience != null) [
+      "-frigate-jwt-audience"
+      cfg.frigate.jwtAudience
+    ]
   )
   ++ lib.concatLists (
     lib.mapAttrsToList (
@@ -394,6 +414,7 @@ in
       auth = mkOption {
         type = types.enum [
           "none"
+          "client-assertion"
           "token-file"
           "frigate-login"
           "client-credentials"
@@ -401,8 +422,14 @@ in
         ];
         default = "none";
         description = ''
-          How the bridge authenticates to Frigate's API:
-          `token-file` sends the bearer token in `tokenFile` (rotated by
+          How the bridge authenticates to Frigate's API. Recommended:
+          `client-assertion` gets a JWT from the OAuth2 token endpoint
+          `tokenUrl` (client-credentials grant, `clientId`), authenticating
+          with a short-lived JWT signed by the ES256 key in `keyFile`
+          (private_key_jwt, RFC 7523; no shared secret leaves the host), and
+          renews it before it expires; the identity provider trusts the
+          public key that `emeet-onvif-bridge jwk KEY-FILE` prints.
+          Alternatives: `token-file` sends the bearer token in `tokenFile` (rotated by
           another process); `frigate-login` logs in to Frigate itself with
           `user` and `passwordFile`; `client-credentials` gets a JWT from the
           OAuth2 token endpoint `tokenUrl` (authentik: `clientId`, the service
@@ -432,12 +459,44 @@ in
         type = types.nullOr types.str;
         default = null;
         example = "https://auth.example/application/o/token/";
-        description = "auth = client-credentials: the OAuth2 token endpoint.";
+        description = "auth = client-assertion or client-credentials: the OAuth2 token endpoint.";
       };
       clientId = mkOption {
         type = types.nullOr types.str;
         default = null;
-        description = "auth = client-credentials: the OAuth2 client id (not secret).";
+        description = "auth = client-assertion or client-credentials: the OAuth2 client id (not secret).";
+      };
+      keyFile = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        example = "/var/lib/secrets/frigate-jwt.key";
+        description = ''
+          auth = client-assertion: PEM file with the ECDSA P-256 private key
+          (PKCS #8 or SEC 1, e.g. from
+          `openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256`),
+          outside the Nix store (passed with LoadCredential, read for every
+          assertion so it may be rotated).
+        '';
+      };
+      keyId = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        description = "auth = client-assertion: the key's kid. Null: its RFC 7638 thumbprint, as `emeet-onvif-bridge jwk` prints it.";
+      };
+      jwtIssuer = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        description = "auth = client-assertion: the assertion's iss claim. Null: the client id.";
+      };
+      jwtSubject = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        description = "auth = client-assertion: the assertion's sub claim. Null: the client id.";
+      };
+      jwtAudience = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        description = "auth = client-assertion: the assertion's aud claim. Null: the token URL.";
       };
     };
 
@@ -469,13 +528,23 @@ in
         message = "services.emeet-onvif-bridge.frigate.auth = ${cfg.frigate.auth} needs frigate.user and frigate.passwordFile.";
       }
       {
-        assertion = cfg.frigate.auth != "client-credentials" || (cfg.frigate.tokenUrl != null && cfg.frigate.clientId != null);
-        message = "services.emeet-onvif-bridge.frigate.auth = client-credentials needs frigate.tokenUrl and frigate.clientId.";
+        assertion =
+          !(lib.elem cfg.frigate.auth [
+            "client-assertion"
+            "client-credentials"
+          ])
+          || (cfg.frigate.tokenUrl != null && cfg.frigate.clientId != null);
+        message = "services.emeet-onvif-bridge.frigate.auth = ${cfg.frigate.auth} needs frigate.tokenUrl and frigate.clientId.";
+      }
+      {
+        assertion = cfg.frigate.auth != "client-assertion" || cfg.frigate.keyFile != null;
+        message = "services.emeet-onvif-bridge.frigate.auth = client-assertion needs frigate.keyFile.";
       }
       {
         assertion = lib.all (p: p == null || (lib.hasPrefix "/" p && !lib.hasPrefix builtins.storeDir p)) [
           cfg.frigate.tokenFile
           cfg.frigate.passwordFile
+          cfg.frigate.keyFile
         ];
         message = "services.emeet-onvif-bridge.frigate secrets must be absolute paths outside the Nix store.";
       }
@@ -495,7 +564,8 @@ in
         LoadCredential =
           hardening.LoadCredential
           ++ optional (cfg.frigate.tokenFile != null) "frigate-token:${cfg.frigate.tokenFile}"
-          ++ optional (cfg.frigate.passwordFile != null) "frigate-password:${cfg.frigate.passwordFile}";
+          ++ optional (cfg.frigate.passwordFile != null) "frigate-password:${cfg.frigate.passwordFile}"
+          ++ optional (cfg.frigate.keyFile != null) "frigate-key:${cfg.frigate.keyFile}";
       };
     };
 

@@ -12,8 +12,8 @@
 // error the client renews its credentials (a new login or token) and tries
 // once more.
 //
-// Secrets (passwords, app passwords, tokens) are read from files, kept in
-// memory only, and never put into errors or logs.
+// Secrets (private keys, passwords, app passwords, tokens) are read from
+// files, kept in memory only, and never put into errors or logs.
 package frigate
 
 import (
@@ -55,6 +55,14 @@ const (
 	// (POST /api/login with User and the password in PasswordFile), which
 	// sets a JWT cookie.
 	AuthFrigateLogin = "frigate-login"
+	// AuthClientAssertion gets a JWT from an OAuth2 token endpoint
+	// (TokenURL) with the client-credentials grant, authenticating with a
+	// JWT signed by the ES256 key in KeyFile (private_key_jwt, RFC 7523):
+	// client_id=ClientID, client_assertion_type=ClientAssertionType and the
+	// assertion (Claims, KeyID, a few minutes valid, a fresh jti). The
+	// access token is handled as in AuthClientCredentials. This is the
+	// recommended mode: no shared secret leaves the host.
+	AuthClientAssertion = "client-assertion"
 	// AuthClientCredentials gets a JWT from an OAuth2 token endpoint
 	// (TokenURL) with the client-credentials grant, as authentik offers for
 	// service accounts: client_id=ClientID, username=User and the app
@@ -68,7 +76,7 @@ const (
 )
 
 // Modes lists the authentication modes.
-var Modes = []string{AuthNone, AuthTokenFile, AuthFrigateLogin, AuthClientCredentials, AuthBasic}
+var Modes = []string{AuthNone, AuthClientAssertion, AuthTokenFile, AuthFrigateLogin, AuthClientCredentials, AuthBasic}
 
 // Auth configures authentication.
 type Auth struct {
@@ -76,8 +84,11 @@ type Auth struct {
 	TokenFile    string // AuthTokenFile
 	User         string // AuthFrigateLogin, AuthClientCredentials, AuthBasic
 	PasswordFile string // the password or app password of User
-	TokenURL     string // AuthClientCredentials
-	ClientID     string // AuthClientCredentials
+	TokenURL     string // AuthClientAssertion, AuthClientCredentials
+	ClientID     string // AuthClientAssertion, AuthClientCredentials
+	KeyFile      string // AuthClientAssertion: PEM P-256 private key
+	KeyID        string // AuthClientAssertion: kid; empty is the RFC 7638 thumbprint
+	Claims       Claims // AuthClientAssertion: iss, sub, aud overrides
 
 	now func() time.Time // tests
 }
@@ -164,18 +175,27 @@ func newAuthorizer(a Auth, c *Client) (authorizer, error) {
 			return nil, err
 		}
 		return basic{a.User, a.PasswordFile}, nil
-	case AuthClientCredentials:
-		if err := needUser(); err != nil {
-			return nil, err
-		}
+	case AuthClientCredentials, AuthClientAssertion:
 		if a.ClientID == "" {
-			return nil, errors.New("frigate auth client-credentials needs a client id")
+			return nil, fmt.Errorf("frigate auth %s needs a client id", a.Mode)
 		}
 		u, err := httpURL(a.TokenURL)
 		if err != nil {
 			return nil, fmt.Errorf("frigate token URL: %w", err)
 		}
-		return newTokenSource(u.String(), a.ClientID, a.User, a.PasswordFile, c.hc, a.now), nil
+		var g grant
+		if a.Mode == AuthClientAssertion {
+			if a.KeyFile == "" {
+				return nil, errors.New("frigate auth client-assertion needs a key file")
+			}
+			g = newAssertionGrant(a.KeyFile, a.KeyID, a.ClientID, u.String(), a.Claims, a.now)
+		} else {
+			if err := needUser(); err != nil {
+				return nil, err
+			}
+			g = passwordGrant{a.User, a.PasswordFile}
+		}
+		return newTokenSource(u.String(), a.ClientID, g, c.hc, a.now), nil
 	default:
 		return nil, fmt.Errorf("frigate auth %q: want one of %s", a.Mode, strings.Join(Modes, ", "))
 	}

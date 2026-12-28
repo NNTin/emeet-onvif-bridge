@@ -176,3 +176,28 @@ func TestFrigateClientCredentials(t *testing.T) {
 		t.Errorf("auth = %+v", a)
 	}
 }
+
+func TestFrigateClientAssertion(t *testing.T) {
+	c, err := Parse("t", []string{"-frigate-url", "https://frigate.example", "-frigate-auth", "client-assertion",
+		"-frigate-key-file", "/run/credentials/x/frigate-key", "-frigate-jwt-audience", "https://auth.example/application/o/frigate/",
+	}, env(map[string]string{
+		"EMEET_ONVIF_BRIDGE_FRIGATE_TOKEN_URL":   "https://auth.example/application/o/token/",
+		"EMEET_ONVIF_BRIDGE_FRIGATE_CLIENT_ID":   "frigate-client",
+		"EMEET_ONVIF_BRIDGE_FRIGATE_KEY_ID":      "pi-1",
+		"EMEET_ONVIF_BRIDGE_FRIGATE_JWT_ISSUER":  "pixy-bridge",
+		"EMEET_ONVIF_BRIDGE_FRIGATE_JWT_SUBJECT": "frigate-pixy-bridge",
+	}), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := c.FrigateAuth()
+	if a.Mode != "client-assertion" || a.KeyFile != "/run/credentials/x/frigate-key" || a.KeyID != "pi-1" ||
+		a.Claims.Issuer != "pixy-bridge" || a.Claims.Subject != "frigate-pixy-bridge" ||
+		a.Claims.Audience != "https://auth.example/application/o/frigate/" || a.ClientID != "frigate-client" {
+		t.Errorf("auth = %+v", a)
+	}
+	if _, err := Parse("t", []string{"-frigate-url", "https://frigate.example", "-frigate-auth", "client-assertion",
+		"-frigate-token-url", "https://auth.example/t/", "-frigate-client-id", "c"}, env(nil), io.Discard); err == nil {
+		t.Error("client-assertion without a key file accepted")
+	}
+}

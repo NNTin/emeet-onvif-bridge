@@ -263,7 +263,7 @@ func TestExpiresInAsString(t *testing.T) {
 		w.Write([]byte(`{"access_token":"a","token_type":"bearer","expires_in":"120"}`))
 	}))
 	defer srv.Close()
-	s := newTokenSource(srv.URL, "c", "u", secret(t, "p"), srv.Client(), time.Now)
+	s := newTokenSource(srv.URL, "c", passwordGrant{"u", secret(t, "p")}, srv.Client(), time.Now)
 	_, lifetime, err := s.fetch(context.Background())
 	if err != nil || lifetime != 2*time.Minute {
 		t.Errorf("lifetime %v, %v", lifetime, err)

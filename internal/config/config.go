@@ -109,8 +109,13 @@ type Config struct {
 	FrigateTokenFile    string // token-file: bearer token, re-read before every request
 	FrigateUser         string // frigate-login, client-credentials, basic
 	FrigatePasswordFile string // the user's password or app password
-	FrigateTokenURL     string // client-credentials
-	FrigateClientID     string // client-credentials
+	FrigateTokenURL     string // client-assertion, client-credentials
+	FrigateClientID     string // client-assertion, client-credentials
+	FrigateKeyFile      string // client-assertion: PEM P-256 private key
+	FrigateKeyID        string // client-assertion: kid (empty: RFC 7638 thumbprint)
+	FrigateJWTIssuer    string // client-assertion: iss (empty: client id)
+	FrigateJWTSubject   string // client-assertion: sub (empty: client id)
+	FrigateJWTAudience  string // client-assertion: aud (empty: token URL)
 	FrigatePoll         time.Duration
 	FrigateGrace        time.Duration
 	FrigateOnDelay      time.Duration
@@ -197,8 +202,13 @@ func Parse(name string, args []string, getenv func(string) string, output io.Wri
 	str(&c.FrigateTokenFile, "frigate-token-file", "FRIGATE_TOKEN_FILE", "", "token-file: file holding a bearer token for Frigate's API, re-read before every request")
 	str(&c.FrigateUser, "frigate-user", "FRIGATE_USER", "", "frigate-login, client-credentials, basic: the user (any Frigate role; use a dedicated viewer)")
 	str(&c.FrigatePasswordFile, "frigate-password-file", "FRIGATE_PASSWORD_FILE", "", "file holding the user's password (frigate-login) or app password (client-credentials, basic)")
-	str(&c.FrigateTokenURL, "frigate-token-url", "FRIGATE_TOKEN_URL", "", "client-credentials: OAuth2 token endpoint, e.g. authentik's https://AUTH-HOST/application/o/token/")
-	str(&c.FrigateClientID, "frigate-client-id", "FRIGATE_CLIENT_ID", "", "client-credentials: OAuth2 client id (of the provider in front of Frigate)")
+	str(&c.FrigateTokenURL, "frigate-token-url", "FRIGATE_TOKEN_URL", "", "client-assertion, client-credentials: OAuth2 token endpoint, e.g. authentik's https://AUTH-HOST/application/o/token/")
+	str(&c.FrigateClientID, "frigate-client-id", "FRIGATE_CLIENT_ID", "", "client-assertion, client-credentials: OAuth2 client id (of the provider in front of Frigate)")
+	str(&c.FrigateKeyFile, "frigate-key-file", "FRIGATE_KEY_FILE", "", "client-assertion: PEM file with the ECDSA P-256 private key that signs the client assertions (ES256)")
+	str(&c.FrigateKeyID, "frigate-key-id", "FRIGATE_KEY_ID", "", "client-assertion: kid of the key (default: its RFC 7638 thumbprint, as 'jwk' prints)")
+	str(&c.FrigateJWTIssuer, "frigate-jwt-issuer", "FRIGATE_JWT_ISSUER", "", "client-assertion: iss claim (default: the client id)")
+	str(&c.FrigateJWTSubject, "frigate-jwt-subject", "FRIGATE_JWT_SUBJECT", "", "client-assertion: sub claim (default: the client id)")
+	str(&c.FrigateJWTAudience, "frigate-jwt-audience", "FRIGATE_JWT_AUDIENCE", "", "client-assertion: aud claim (default: the token URL)")
 	dur(&c.FrigatePoll, "frigate-poll", "FRIGATE_POLL", 3*time.Second, "how often Frigate's switch is read")
 	dur(&c.FrigateGrace, "frigate-grace", "FRIGATE_GRACE", 30*time.Second, "how long Frigate may be unreadable before the camera goes into privacy")
 	dur(&c.FrigateOnDelay, "frigate-on-delay", "FRIGATE_ON_DELAY", DefaultFrigateOnDelay, "how long the switch must read on before the lens opens")
@@ -319,5 +329,12 @@ func (c Config) FrigateAuth() frigate.Auth {
 		PasswordFile: c.FrigatePasswordFile,
 		TokenURL:     c.FrigateTokenURL,
 		ClientID:     c.FrigateClientID,
+		KeyFile:      c.FrigateKeyFile,
+		KeyID:        c.FrigateKeyID,
+		Claims: frigate.Claims{
+			Issuer:   c.FrigateJWTIssuer,
+			Subject:  c.FrigateJWTSubject,
+			Audience: c.FrigateJWTAudience,
+		},
 	}
 }

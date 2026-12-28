@@ -1,21 +1,45 @@
 # NixOS VM test: the module with go2rtc and fake-pixyd on "camera", and a
 # Frigate-like client on "client", which also serves a fake Frigate API whose
-# camera switch the bridge follows, reached with an OAuth2 client-credentials
-# token.
+# camera switch the bridge follows, reached with an OAuth2 token that the
+# bridge gets with a private_key_jwt client assertion.
 { self, packages }:
 let
   password = "vm-test-password-1";
-  appPassword = "vm-app-password-1";
-  # An authentik-like token endpoint (client-credentials grant with the
-  # service account's app password, JWTs valid for 20 s) and Frigate's
+  tokenUrl = "http://client:5000/application/o/token/";
+  # An authentik-like token endpoint (client-credentials grant with an ES256
+  # client assertion, verified against the camera's public JWK in
+  # /run/frigate-jwt.pub.jwk; access tokens valid for 20 s) and Frigate's
   # GET /api/config behind it, with cameras.pixy.enabled from
   # /run/frigate-enabled. A request without a valid token gets the 302 to
   # the login page, like authentik's forward auth.
   fakeFrigate = builtins.toFile "fake-frigate.py" ''
-    import http.server, json, secrets, time, urllib.parse
+    import base64, http.server, json, secrets, time, urllib.parse
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import ec, utils
 
     tokens = {}  # token -> expiry
+    jtis = set()
     issued = 0
+
+    def b64d(s):
+        return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
+
+    def verify(assertion):
+        jwk = json.load(open("/run/frigate-jwt.pub.jwk"))
+        num = lambda k: int.from_bytes(b64d(jwk[k]), "big")
+        pub = ec.EllipticCurvePublicNumbers(num("x"), num("y"), ec.SECP256R1()).public_key()
+        h, p, sig = assertion.split(".")
+        raw = b64d(sig)
+        der = utils.encode_dss_signature(int.from_bytes(raw[:32], "big"), int.from_bytes(raw[32:], "big"))
+        pub.verify(der, (h + "." + p).encode(), ec.ECDSA(hashes.SHA256()))
+        header, claims = json.loads(b64d(h)), json.loads(b64d(p))
+        now = time.time()
+        assert header["alg"] == "ES256" and header["kid"] == jwk["kid"], header
+        assert claims["iss"] == "vm-client" and claims["sub"] == "vm-client", claims
+        assert claims["aud"] == "${tokenUrl}", claims
+        assert claims["iat"] <= now + 5 < claims["exp"] + 5 and claims["exp"] - claims["iat"] <= 300, claims
+        assert claims["jti"] not in jtis, "jti replayed"
+        jtis.add(claims["jti"])
 
     class H(http.server.BaseHTTPRequestHandler):
         def reply(self, code, body=None, location=None):
@@ -35,9 +59,14 @@ let
             n = int(self.headers.get("Content-Length", "0"))
             form = urllib.parse.parse_qs(self.rfile.read(n).decode())
             want = {"grant_type": "client_credentials", "client_id": "vm-client",
-                    "username": "frigate-pixy-bridge", "password": "${appPassword}"}
-            if any(form.get(k) != [v] for k, v in want.items()):
-                return self.reply(400, {"error": "invalid_grant"})
+                    "client_assertion_type": "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"}
+            if any(form.get(k) != [v] for k, v in want.items()) or "password" in form:
+                return self.reply(400, {"error": "invalid_request"})
+            try:
+                verify(form["client_assertion"][0])
+            except Exception as e:
+                print("assertion refused:", repr(e), flush=True)
+                return self.reply(401, {"error": "invalid_client"})
             token = secrets.token_hex(16)
             tokens[token] = time.time() + 20
             issued += 1
@@ -61,16 +90,38 @@ in
   name = "emeet-onvif-bridge";
 
   nodes.camera =
-    { pkgs, ... }:
+    {
+      pkgs,
+      config,
+      lib,
+      ...
+    }:
     {
       imports = [ self.nixosModules.default ];
 
-      # The password and token files, outside the store as the module
-      # requires.
-      systemd.tmpfiles.rules = [
-        "f /run/onvif-password 0600 root root - ${password}"
-        "f /run/frigate-app-password 0600 root root - ${appPassword}"
-      ];
+      # The password file, outside the store as the module requires.
+      systemd.tmpfiles.rules = [ "f /run/onvif-password 0600 root root - ${password}" ];
+
+      # The key for the client assertions, made on first boot as pi-forge
+      # does, and its public JWK for the identity provider.
+      systemd.services.frigate-jwt-key = {
+        wantedBy = [ "multi-user.target" ];
+        before = [ "emeet-onvif-bridge.service" ];
+        serviceConfig = {
+          Type = "oneshot";
+          RemainAfterExit = true;
+          UMask = "0077";
+        };
+        script = ''
+          ${pkgs.openssl}/bin/openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out /run/frigate-jwt.key
+          ${lib.getExe config.services.emeet-onvif-bridge.package} jwk /run/frigate-jwt.key >/run/frigate-jwt.pub.jwk
+          chmod 0644 /run/frigate-jwt.pub.jwk
+        '';
+      };
+      systemd.services.emeet-onvif-bridge = {
+        after = [ "frigate-jwt-key.service" ];
+        wants = [ "frigate-jwt-key.service" ];
+      };
 
       systemd.services.fake-pixyd = {
         wantedBy = [ "multi-user.target" ];
@@ -88,11 +139,10 @@ in
         logLevel = "debug";
         frigate = {
           url = "http://client:5000";
-          auth = "client-credentials";
-          tokenUrl = "http://client:5000/application/o/token/";
+          auth = "client-assertion";
+          inherit tokenUrl;
           clientId = "vm-client";
-          user = "frigate-pixy-bridge";
-          passwordFile = "/run/frigate-app-password";
+          keyFile = "/run/frigate-jwt.key";
         };
       };
 
@@ -114,7 +164,7 @@ in
       systemd.tmpfiles.rules = [ "f /run/frigate-enabled 0644 root root - true" ];
       systemd.services.fake-frigate = {
         wantedBy = [ "multi-user.target" ];
-        serviceConfig.ExecStart = "${pkgs.python3}/bin/python3 ${fakeFrigate}";
+        serviceConfig.ExecStart = "${pkgs.python3.withPackages (ps: [ ps.cryptography ])}/bin/python3 ${fakeFrigate}";
       };
       networking.firewall.allowedTCPPorts = [ 5000 ];
     };
@@ -141,9 +191,14 @@ in
     camera.wait_for_unit("emeet-onvif-bridge.service")
     for port in (8000, 8554, 1984):
         camera.wait_for_open_port(port)
-    # The camera is on in Frigate: the lens is (or, if the bridge started
-    # before Frigate answered, soon is) open.
-    camera.wait_until_succeeds("test \"$(curl -fsS http://127.0.0.1:8090/fake/state | jq -r .mode)\" = idle", timeout=30)
+    # The identity provider learns the camera's public key (lair: authentik
+    # trusts it); until then the bridge's assertions are refused.
+    jwk = camera.succeed("cat /run/frigate-jwt.pub.jwk").strip()
+    assert '"d"' not in jwk, "private key in the JWK"
+    client.succeed("printf %s " + shlex.quote(jwk) + " >/run/frigate-jwt.pub.jwk")
+    # The camera is on in Frigate: the lens is (or, once the bridge's
+    # backoff lets it try again, soon is) open.
+    camera.wait_until_succeeds("test \"$(curl -fsS http://127.0.0.1:8090/fake/state | jq -r .mode)\" = idle", timeout=120)
 
     with subtest("only ONVIF and RTSP are reachable from the network"):
         camera.succeed("ss -ltnH | grep -q '127.0.0.1:1984 '")
@@ -209,11 +264,15 @@ in
         client.wait_until_succeeds(
             "test \"$(curl -s -o /dev/null -w '%{http_code}' --digest -u "
             + shlex.quote(f"onvif:{pw}") + " " + snapshot + ")\" = 200", timeout=30)
-        # JWTs live 20 s and are renewed after 16 s: renewals happened.
+        # Access tokens live 20 s and are renewed after 16 s, each with a new
+        # assertion: renewals happened.
         issued = json.loads(client.succeed("curl -fsS http://127.0.0.1:5000/issued"))["issued"]
         assert issued >= 2, issued
-        camera.fail("grep -rl ${appPassword} /etc/systemd/system/")
-        camera.succeed("printf %s ${appPassword} >/tmp/token")
-        camera.fail("cat /proc/[0-9]*/cmdline | tr '\\0' ' ' | grep -F -f /tmp/token")
+
+    with subtest("the private key stays out of units, command lines and the log"):
+        camera.succeed("sed -n 2p /run/frigate-jwt.key >/tmp/keyline")
+        camera.fail("grep -rlF -f /tmp/keyline /etc/systemd/system/")
+        camera.fail("cat /proc/[0-9]*/cmdline | tr '\\0' ' ' | grep -F -f /tmp/keyline")
+        camera.fail("journalctl -u emeet-onvif-bridge | grep -F -f /tmp/keyline")
   '';
 }

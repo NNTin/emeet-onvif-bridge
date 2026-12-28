@@ -25,18 +25,25 @@ const (
 	maxBackoff = time.Minute
 )
 
-// tokenSource gets JWTs with the OAuth2 client-credentials grant, as
-// authentik offers it for service accounts (client_id, username and an app
-// password as the password), and keeps the current one in memory.
+// grant adds the client's credentials to a client-credentials token request.
+type grant interface {
+	form() (url.Values, error)
+}
+
+// tokenSource gets JWTs with the OAuth2 client-credentials grant and keeps
+// the current one in memory. The grant authenticates the client: a signed
+// JWT (assertionGrant, private_key_jwt) or authentik's service-account
+// username and app password (passwordGrant).
 //
 // A token is renewed before it expires (refreshAt). While a renewal fails,
 // the current token is used until it expires, and fetches are spaced out
 // with exponential backoff; without a valid token, requests fail, so the
 // privacy follower sees Frigate as unreadable.
 type tokenSource struct {
-	url, clientID, user, passwordFile string
-	hc                                *http.Client
-	now                               func() time.Time
+	url, clientID string
+	grant         grant
+	hc            *http.Client
+	now           func() time.Time
 
 	mu        sync.Mutex
 	token     string
@@ -47,8 +54,8 @@ type tokenSource struct {
 	lastErr   error
 }
 
-func newTokenSource(tokenURL, clientID, user, passwordFile string, hc *http.Client, now func() time.Time) *tokenSource {
-	return &tokenSource{url: tokenURL, clientID: clientID, user: user, passwordFile: passwordFile, hc: hc, now: now}
+func newTokenSource(tokenURL, clientID string, g grant, hc *http.Client, now func() time.Time) *tokenSource {
+	return &tokenSource{url: tokenURL, clientID: clientID, grant: g, hc: hc, now: now}
 }
 
 func (s *tokenSource) apply(ctx context.Context, req *http.Request) error {
@@ -107,19 +114,15 @@ func (s *tokenSource) get(ctx context.Context) (string, error) {
 	return s.token, nil
 }
 
-// fetch asks the token endpoint for a new token. Errors never contain the
-// password or a token.
+// fetch asks the token endpoint for a new token. Errors never contain a
+// password, key, assertion or token.
 func (s *tokenSource) fetch(ctx context.Context) (string, time.Duration, error) {
-	password, err := readSecret(s.passwordFile)
+	form, err := s.grant.form()
 	if err != nil {
-		return "", 0, fmt.Errorf("frigate app password: %w", err)
+		return "", 0, err
 	}
-	form := url.Values{
-		"grant_type": {"client_credentials"},
-		"client_id":  {s.clientID},
-		"username":   {s.user},
-		"password":   {password},
-	}
+	form.Set("grant_type", "client_credentials")
+	form.Set("client_id", s.clientID)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.url, strings.NewReader(form.Encode()))
 	if err != nil {
 		return "", 0, err
