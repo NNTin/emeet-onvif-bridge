@@ -452,6 +452,20 @@ type ClientInterface interface {
 	// Corresponds with POST /api/center (the `CenterCamera` operationId).
 	CenterCamera(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// DisableGesture Disable hand-gesture control
+	//
+	// Stops the camera from reacting to hand gestures.
+	//
+	// Corresponds with POST /api/gesture-off (the `DisableGesture` operationId).
+	DisableGesture(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// EnableGesture Enable hand-gesture control
+	//
+	// Lets the camera be moved by hand gestures.
+	//
+	// Corresponds with POST /api/gesture-on (the `EnableGesture` operationId).
+	EnableGesture(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// GetHealth Probe the daemon and the camera
 	//
 	// Liveness probe. Answers 200 while the video node exists and 503 while the camera is offline; `degraded` reports optional capabilities that are unavailable (a missing ffmpeg, v4l2-ctl, wpctl or notify-send). Use getStatus instead when the daemon itself must not be confused with the camera.
@@ -575,6 +589,13 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /api/stream (the `GetStream` operationId).
 	GetStream(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SyncState Re-sync the daemon with the hardware
+	//
+	// Re-asserts the believed camera mode onto the hardware and adopts the audio mode and the gesture setting from it. Safe to call at any time, for example after the camera re-appeared.
+	//
+	// Corresponds with POST /api/sync (the `SyncState` operationId).
+	SyncState(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 }
 
 // CenterCamera Move every axis to its home position
@@ -584,6 +605,40 @@ type ClientInterface interface {
 // Corresponds with POST /api/center (the `CenterCamera` operationId).
 func (c *Client) CenterCamera(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewCenterCameraRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DisableGesture Disable hand-gesture control
+//
+// Stops the camera from reacting to hand gestures.
+//
+// Corresponds with POST /api/gesture-off (the `DisableGesture` operationId).
+func (c *Client) DisableGesture(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDisableGestureRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// EnableGesture Enable hand-gesture control
+//
+// Lets the camera be moved by hand gestures.
+//
+// Corresponds with POST /api/gesture-on (the `EnableGesture` operationId).
+func (c *Client) EnableGesture(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewEnableGestureRequest(c.Server)
 	if err != nil {
 		return nil, err
 	}
@@ -878,6 +933,23 @@ func (c *Client) GetStream(ctx context.Context, reqEditors ...RequestEditorFn) (
 	return c.Client.Do(req)
 }
 
+// SyncState Re-sync the daemon with the hardware
+//
+// Re-asserts the believed camera mode onto the hardware and adopts the audio mode and the gesture setting from it. Safe to call at any time, for example after the camera re-appeared.
+//
+// Corresponds with POST /api/sync (the `SyncState` operationId).
+func (c *Client) SyncState(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSyncStateRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // NewCenterCameraRequest constructs an http.Request for the CenterCamera method
 func NewCenterCameraRequest(server string) (*http.Request, error) {
 	var err error
@@ -888,6 +960,60 @@ func NewCenterCameraRequest(server string) (*http.Request, error) {
 	}
 
 	operationPath := "/api/center"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewDisableGestureRequest constructs an http.Request for the DisableGesture method
+func NewDisableGestureRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/api/gesture-off"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewEnableGestureRequest constructs an http.Request for the EnableGesture method
+func NewEnableGestureRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/api/gesture-on"
 	if operationPath[0] == '/' {
 		operationPath = "." + operationPath
 	}
@@ -1316,6 +1442,33 @@ func NewGetStreamRequest(server string) (*http.Request, error) {
 	return req, nil
 }
 
+// NewSyncStateRequest constructs an http.Request for the SyncState method
+func NewSyncStateRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/api/sync"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 func (c *Client) applyEditors(ctx context.Context, req *http.Request, additionalEditors []RequestEditorFn) error {
 	for _, r := range c.RequestEditors {
 		if err := r(ctx, req); err != nil {
@@ -1368,6 +1521,24 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /api/center (the `CenterCamera` operationId).
 	CenterCameraWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*CenterCameraResponse, error)
+
+	// DisableGestureWithResponse Disable hand-gesture control
+	//
+	// Stops the camera from reacting to hand gestures.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /api/gesture-off (the `DisableGesture` operationId).
+	DisableGestureWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*DisableGestureResponse, error)
+
+	// EnableGestureWithResponse Enable hand-gesture control
+	//
+	// Lets the camera be moved by hand gestures.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /api/gesture-on (the `EnableGesture` operationId).
+	EnableGestureWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*EnableGestureResponse, error)
 
 	// GetHealthWithResponse Probe the daemon and the camera
 	//
@@ -1512,6 +1683,15 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /api/stream (the `GetStream` operationId).
 	GetStreamWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetStreamResponse, error)
+
+	// SyncStateWithResponse Re-sync the daemon with the hardware
+	//
+	// Re-asserts the believed camera mode onto the hardware and adopts the audio mode and the gesture setting from it. Safe to call at any time, for example after the camera re-appeared.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /api/sync (the `SyncState` operationId).
+	SyncStateWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*SyncStateResponse, error)
 }
 
 type CenterCameraResponse struct {
@@ -1563,6 +1743,116 @@ func (r CenterCameraResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r CenterCameraResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type DisableGestureResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Action
+	// ApplicationproblemJSON500 the response for an HTTP 500 `application/problem+json` response
+	ApplicationproblemJSON500 *Problem
+	// ApplicationproblemJSON503 the response for an HTTP 503 `application/problem+json` response
+	ApplicationproblemJSON503 *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r DisableGestureResponse) GetJSON200() *Action {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSON500 returns the response for an HTTP 500 `application/problem+json` response
+func (r DisableGestureResponse) GetApplicationproblemJSON500() *Problem {
+	return r.ApplicationproblemJSON500
+}
+
+// GetApplicationproblemJSON503 returns the response for an HTTP 503 `application/problem+json` response
+func (r DisableGestureResponse) GetApplicationproblemJSON503() *Problem {
+	return r.ApplicationproblemJSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r DisableGestureResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r DisableGestureResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DisableGestureResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DisableGestureResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type EnableGestureResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Action
+	// ApplicationproblemJSON500 the response for an HTTP 500 `application/problem+json` response
+	ApplicationproblemJSON500 *Problem
+	// ApplicationproblemJSON503 the response for an HTTP 503 `application/problem+json` response
+	ApplicationproblemJSON503 *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r EnableGestureResponse) GetJSON200() *Action {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSON500 returns the response for an HTTP 500 `application/problem+json` response
+func (r EnableGestureResponse) GetApplicationproblemJSON500() *Problem {
+	return r.ApplicationproblemJSON500
+}
+
+// GetApplicationproblemJSON503 returns the response for an HTTP 503 `application/problem+json` response
+func (r EnableGestureResponse) GetApplicationproblemJSON503() *Problem {
+	return r.ApplicationproblemJSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r EnableGestureResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r EnableGestureResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r EnableGestureResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r EnableGestureResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -2368,6 +2658,61 @@ func (r GetStreamResponse) ContentType() string {
 	return ""
 }
 
+type SyncStateResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Action
+	// ApplicationproblemJSON500 the response for an HTTP 500 `application/problem+json` response
+	ApplicationproblemJSON500 *Problem
+	// ApplicationproblemJSON503 the response for an HTTP 503 `application/problem+json` response
+	ApplicationproblemJSON503 *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r SyncStateResponse) GetJSON200() *Action {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSON500 returns the response for an HTTP 500 `application/problem+json` response
+func (r SyncStateResponse) GetApplicationproblemJSON500() *Problem {
+	return r.ApplicationproblemJSON500
+}
+
+// GetApplicationproblemJSON503 returns the response for an HTTP 503 `application/problem+json` response
+func (r SyncStateResponse) GetApplicationproblemJSON503() *Problem {
+	return r.ApplicationproblemJSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r SyncStateResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SyncStateResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SyncStateResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SyncStateResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 // CenterCameraWithResponse Move every axis to its home position
 //
 // Moves pan and tilt to 0 and zoom to the wide end, and answers with the position the camera reports afterwards. Stops tracking first if it is active.
@@ -2381,6 +2726,36 @@ func (c *ClientWithResponses) CenterCameraWithResponse(ctx context.Context, reqE
 		return nil, err
 	}
 	return ParseCenterCameraResponse(rsp)
+}
+
+// DisableGestureWithResponse Disable hand-gesture control
+//
+// Stops the camera from reacting to hand gestures.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /api/gesture-off (the `DisableGesture` operationId).
+func (c *ClientWithResponses) DisableGestureWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*DisableGestureResponse, error) {
+	rsp, err := c.DisableGesture(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDisableGestureResponse(rsp)
+}
+
+// EnableGestureWithResponse Enable hand-gesture control
+//
+// Lets the camera be moved by hand gestures.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /api/gesture-on (the `EnableGesture` operationId).
+func (c *ClientWithResponses) EnableGestureWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*EnableGestureResponse, error) {
+	rsp, err := c.EnableGesture(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseEnableGestureResponse(rsp)
 }
 
 // GetHealthWithResponse Probe the daemon and the camera
@@ -2623,6 +2998,21 @@ func (c *ClientWithResponses) GetStreamWithResponse(ctx context.Context, reqEdit
 	return ParseGetStreamResponse(rsp)
 }
 
+// SyncStateWithResponse Re-sync the daemon with the hardware
+//
+// Re-asserts the believed camera mode onto the hardware and adopts the audio mode and the gesture setting from it. Safe to call at any time, for example after the camera re-appeared.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /api/sync (the `SyncState` operationId).
+func (c *ClientWithResponses) SyncStateWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*SyncStateResponse, error) {
+	rsp, err := c.SyncState(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSyncStateResponse(rsp)
+}
+
 // ParseCenterCameraResponse parses an HTTP response from a CenterCameraWithResponse call
 func ParseCenterCameraResponse(rsp *http.Response) (*CenterCameraResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -2632,6 +3022,86 @@ func ParseCenterCameraResponse(rsp *http.Response) (*CenterCameraResponse, error
 	}
 
 	response := &CenterCameraResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Action
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseDisableGestureResponse parses an HTTP response from a DisableGestureWithResponse call
+func ParseDisableGestureResponse(rsp *http.Response) (*DisableGestureResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DisableGestureResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Action
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseEnableGestureResponse parses an HTTP response from a EnableGestureWithResponse call
+func ParseEnableGestureResponse(rsp *http.Response) (*EnableGestureResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &EnableGestureResponse{
 		Body:         bodyBytes,
 		HTTPResponse: rsp,
 	}
@@ -3255,6 +3725,46 @@ func ParseGetStreamResponse(rsp *http.Response) (*GetStreamResponse, error) {
 	}
 
 	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseSyncStateResponse parses an HTTP response from a SyncStateWithResponse call
+func ParseSyncStateResponse(rsp *http.Response) (*SyncStateResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SyncStateResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Action
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON500 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
 		var dest Problem
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {

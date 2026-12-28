@@ -22,3 +22,6 @@ output-options:
     - getStream
     - enablePrivacy
     - stopTracking
+    - enableGesture
+    - disableGesture
+    - syncState

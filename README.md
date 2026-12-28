@@ -44,6 +44,11 @@ they share that one reader.
   and reconnects can move the head without the bridge, so every move starts
   from the position pixyd reports, a `ContinuousMove` too (also one that
   changes a running move).
+- The optional gesture presets (`-gesture-presets`, below) switch
+  gesture control off at any time, but on only while pixyd reports the
+  camera online and out of privacy mode: what the firmware's gestures do in
+  privacy mode is not documented, and one might open the lens. While
+  gesture control is on, PTZ stays refused.
 - The PTZ tilt range ends at -84° too: the absolute Y range starts at
   -0.9333, and relative and continuous moves stop there. `GotoPreset`
   refuses a preset (saved outside the bridge) with a lower tilt.
@@ -85,6 +90,17 @@ features `pt`, `zoom`, `pt-r`, `zoom-r` and `zoom-a`; FOV relative moves
   name (1-32 characters, no whitespace). `SetPreset` without a name picks
   `preset1`, `preset2`, ...; with an existing preset's token it overwrites it.
 - The home position is the center (`GotoHomePosition`); it is fixed.
+- With `-gesture-presets`, `GetPresets` also lists two pseudo-presets,
+  `gesture-on` and `gesture-off` (names set with `-gesture-on-preset` and
+  `-gesture-off-preset`), after pixyd's presets, without a position.
+  `GotoPreset` on them switches the camera's hand-gesture control
+  (pixyd's `gesture-on` / `gesture-off`) instead of moving, then has pixyd
+  read the setting back from the camera (`POST /api/sync`, then the status)
+  and fails with "camera did not accept gesture-off" (or -on) when the camera
+  did not take it; `SetPreset` and
+  `RemovePreset` refuse them, and a generated preset name skips them. A
+  pixyd preset with the same name is hidden from ONVIF clients, with a
+  warning in the log; rename one of them.
 
 Use credentials dedicated to the bridge: Frigate's Add camera dialog puts
 them into the stream URL, which ends up in Frigate's log. The same user and
@@ -105,6 +121,8 @@ to (Frigate's pod has no DNS), unless `-advertise-host` sets one.
 | `-rtsp-port` | `EMEET_ONVIF_BRIDGE_RTSP_PORT` | `8554` |
 | `-rtsp-path` | `EMEET_ONVIF_BRIDGE_RTSP_PATH` | `pixy` |
 | `-video-width`, `-video-height`, `-video-frame-rate` | `EMEET_ONVIF_BRIDGE_VIDEO_*` | `640`, `360`, `20` (reported in the media profile; emeet-pixyd delivers about 20 new pictures/s) |
+| `-gesture-presets` | `EMEET_ONVIF_BRIDGE_GESTURE_PRESETS` | `false`; `true` lists the gesture pseudo-presets (PTZ, above) |
+| `-gesture-on-preset`, `-gesture-off-preset` | `EMEET_ONVIF_BRIDGE_GESTURE_ON_PRESET`, `..._GESTURE_OFF_PRESET` | `gesture-on`, `gesture-off` |
 | `-pan-speed`, `-tilt-speed` | `EMEET_ONVIF_BRIDGE_PAN_SPEED`, `..._TILT_SPEED` | `50`, `50` degrees per second (measured, see [docs/hardware.md](docs/hardware.md)) |
 | `-zoom-speed` | `EMEET_ONVIF_BRIDGE_ZOOM_SPEED` | `100` zoom percent per second (measured) |
 | `-snapshot-source` | `EMEET_ONVIF_BRIDGE_SNAPSHOT_SOURCE` | `http://127.0.0.1:1984/api/frame.jpeg?src=RTSP_PATH` (go2rtc); `off` disables snapshots |
@@ -217,6 +235,27 @@ Tested with Frigate 0.18.4.
 
 In privacy mode pixyd refuses the stream, so Frigate shows the camera as
 offline until privacy is turned off; PTZ is refused as well.
+
+### Gesture control from Frigate's preset menu
+
+With `-gesture-presets` (NixOS: `services.emeet-onvif-bridge.gesturePresets.enable`),
+Frigate's PTZ preset menu for the camera shows `gesture-on` and
+`gesture-off` next to the presets saved in the camera. Choosing
+`gesture-on` lets the camera be moved by hand gestures, and Frigate's PTZ
+arrows and zoom are then refused ("gesture control is on") until
+`gesture-off` is chosen. Neither moves the head. `gesture-on` is refused
+while the camera is in privacy mode (switched off in Frigate); `gesture-off`
+always works while the camera is online. Frigate reads the presets when it
+starts: restart Frigate after enabling the option or renaming the presets.
+
+Known limitation: on a real PIXY with emeet-pixyd 551b6b3 the camera ignores
+`gesture-off`. pixyd answers "gesture off", but reading the camera back
+(`POST /api/sync`) finds gesture control still on, in privacy and in idle,
+also with pixyd's command line. This is a pixyd or firmware problem the
+bridge cannot fix (issue link to follow). The bridge reports it: choosing
+`gesture-off` fails with "camera did not accept gesture-off", the warning is
+logged, and since pixyd then knows gesture control is on, PTZ stays refused.
+Until it is fixed, switch gesture control off with the camera's own app.
 
 ### The camera switch in Frigate is the privacy switch
 

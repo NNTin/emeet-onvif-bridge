@@ -237,3 +237,30 @@ func TestFrigateScope(t *testing.T) {
 		}
 	}
 }
+
+func TestGesturePresets(t *testing.T) {
+	c, err := Parse("t", nil, env(nil), io.Discard)
+	if err != nil || c.GesturePresets || c.GestureOnPreset != "gesture-on" || c.GestureOffPreset != "gesture-off" {
+		t.Fatalf("defaults: %v %q %q, %v", c.GesturePresets, c.GestureOnPreset, c.GestureOffPreset, err)
+	}
+	c, err = Parse("t", []string{"-gesture-off-preset", "hands-off"}, env(map[string]string{"EMEET_ONVIF_BRIDGE_GESTURE_PRESETS": "true"}), io.Discard)
+	if err != nil || !c.GesturePresets || c.GestureOffPreset != "hands-off" {
+		t.Fatalf("env and flag: %+v, %v", c, err)
+	}
+	for _, args := range [][]string{
+		{"-gesture-presets", "-gesture-on-preset", "same", "-gesture-off-preset", "same"},
+		{"-gesture-presets", "-gesture-on-preset", "two words"},
+		{"-gesture-presets", "-gesture-off-preset", ""},
+	} {
+		if _, err := Parse("t", args, env(nil), io.Discard); err == nil {
+			t.Errorf("%v accepted", args)
+		}
+	}
+	if _, err := Parse("t", nil, env(map[string]string{"EMEET_ONVIF_BRIDGE_GESTURE_PRESETS": "maybe"}), io.Discard); err == nil {
+		t.Error("GESTURE_PRESETS=maybe accepted")
+	}
+	// Invalid names are fine while the presets are off.
+	if _, err := Parse("t", []string{"-gesture-on-preset", "two words"}, env(nil), io.Discard); err != nil {
+		t.Errorf("names validated while off: %v", err)
+	}
+}

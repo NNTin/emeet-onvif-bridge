@@ -112,6 +112,7 @@ func serve(ctx context.Context, cfg config.Config, getenv func(string) string, c
 		Video:          onvif.Video{Width: cfg.VideoWidth, Height: cfg.VideoHeight, FrameRate: cfg.VideoFrameRate},
 		Pixyd:          client,
 		PTZ:            onvif.PTZOptions{PanSpeed: cfg.PanSpeed, TiltSpeed: cfg.TiltSpeed, ZoomSpeed: cfg.ZoomSpeed},
+		GesturePresets: onvif.GesturePresets{Enabled: cfg.GesturePresets, On: cfg.GestureOnPreset, Off: cfg.GestureOffPreset},
 		Hostname:       hostname,
 		BridgeVersion:  version,
 		Log:            log,
@@ -127,6 +128,17 @@ func serve(ctx context.Context, cfg config.Config, getenv func(string) string, c
 		log.Warn("emeet-pixyd is not fully compatible", "report", rep.String())
 	} else {
 		log.Info("emeet-pixyd compatible", "report", rep.String())
+	}
+	if cfg.GesturePresets {
+		log.Info("gesture presets switch hand-gesture control", "on", cfg.GestureOnPreset, "off", cfg.GestureOffPreset)
+		// A pixyd preset of the same name is hidden from ONVIF clients.
+		if presets, _, err := client.Presets(ctx); err == nil {
+			for _, p := range presets {
+				if p.Name == cfg.GestureOnPreset || p.Name == cfg.GestureOffPreset {
+					log.Warn("emeet-pixyd has a preset named like a gesture preset; ONVIF clients see the gesture preset instead (rename one of them)", "preset", p.Name)
+				}
+			}
+		}
 	}
 
 	if cfg.FrigateURL != "" {

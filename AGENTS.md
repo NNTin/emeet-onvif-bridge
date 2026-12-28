@@ -37,6 +37,15 @@ Design and plan: issue #5; one step issue per pull request (#6 to #10).
   tell Frigate from other viewers). Privacy is the safe state: off is
   enforced every poll, on opens only after a stable delay and on a reason;
   see the README. pixyd's privacy calls are in the contract.
+- **Gesture presets** (opt-in, `-gesture-presets`): two pseudo-presets,
+  `gesture-on` and `gesture-off` by default, let Frigate's preset menu
+  switch hand-gesture control through pixyd's `gesture-on`/`gesture-off`
+  (in the contract). They are listed after pixyd's presets, cannot be saved
+  or removed, and hide a pixyd preset of the same name (logged). After each
+  switch the bridge reads the setting back (`POST /api/sync`, then the
+  status) and faults when the camera did not take it: on the real PIXY the
+  firmware ignores gesture-off (pixyd 551b6b3; see the README). Frigate
+  reads presets at startup: restart it after enabling them.
 - **Authentication**: WS-Security PasswordDigest only; PasswordText is
   refused (`wsse.ErrPasswordText`). Frigate 0.18.4 sends Digest unless a
   camera sets `onvif.tls_insecure`.
@@ -52,6 +61,11 @@ Design and plan: issue #5; one step issue per pull request (#6 to #10).
   never from the bridge's own idea of it: other things move the head too.
 - Never move tilt to -85° or below (the firmware's tilt-down privacy trap);
   `pixyd.Client.SetTilt` refuses anything below `pixyd.TiltSafeMin` (-84).
+- Gesture presets: `gesture-off` is always allowed (only an offline camera
+  fails it); `gesture-on` is refused unless pixyd reports the camera online
+  and out of privacy mode. pixyd does not check the mode itself, and what the
+  firmware's gestures do in privacy mode is undocumented (see
+  `docs/hardware.md`). Do not relax this without a hardware test.
 - Never use `preset push` / `preset pull` (hardware slots).
 - On real hardware, follow `.claude/skills/emeet-pixy-camera` (note the
   starting state, restore privacy mode after any test that streams).
@@ -85,7 +99,10 @@ with the library Frigate pins, in lenient and strict zeep mode. zeep stops
 reading a sequence at the first unexpected element, even when lenient, so
 keep response elements in ONVIF schema order. A new ONVIF operation Frigate
 uses belongs in the probe. `run.sh` passes `--pixyd` so the probe checks the
-moves on fake-pixyd (its `/fake/` test control) and the privacy refusal.
+moves on fake-pixyd (its `/fake/` test control) and the privacy refusal, and
+`--gesture-presets` (the bridge runs with `-gesture-presets`) so it checks
+that Frigate's preset map holds the gesture presets and that they switch
+gesture control.
 
 Install the Pact FFI library with
 `go install github.com/pact-foundation/pact-go/v2@v2.9.2 && pact-go install --libDir DIR`,

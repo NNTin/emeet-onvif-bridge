@@ -78,6 +78,9 @@ type Options struct {
 	Pixyd Camera
 	// PTZ tunes the PTZ emulation (zero values: DefaultPTZOptions).
 	PTZ PTZOptions
+	// GesturePresets, when enabled, adds two pseudo-presets that switch
+	// the camera's hand-gesture control (see gesture.go).
+	GesturePresets GesturePresets
 
 	Hostname      string
 	SerialNumber  string
@@ -144,6 +147,9 @@ func New(opts Options) (*Server, error) {
 	}
 	if opts.Log == nil {
 		opts.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+	if err := opts.GesturePresets.validate(); err != nil {
+		return nil, err
 	}
 	if opts.Video.Width == 0 {
 		opts.Video = Video{Width: 640, Height: 360, FrameRate: 20}
