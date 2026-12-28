@@ -36,7 +36,9 @@ Design and plan: issue #5; one step issue per pull request (#6 to #10).
   It reads Frigate's `/api/config`, not go2rtc's consumers (which cannot
   tell Frigate from other viewers). Privacy is the safe state: off is
   enforced every poll, on opens only after a stable delay and on a reason;
-  see the README. pixyd's privacy calls are in the contract.
+  see the README. While off, the follower also switches gesture control
+  off (best effort, read back with sync; an ignored write is logged once).
+  pixyd's privacy, gesture-off and sync calls are in the contract.
 - **Gesture presets** (opt-in, `-gesture-presets`): two pseudo-presets,
   `gesture-on` and `gesture-off` by default, let Frigate's preset menu
   switch hand-gesture control through pixyd's `gesture-on`/`gesture-off`
