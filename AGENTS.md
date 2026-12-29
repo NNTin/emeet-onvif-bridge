@@ -46,7 +46,7 @@ Design and plan: issue #5; one step issue per pull request (#6 to #10).
   or removed, and hide a pixyd preset of the same name (logged). After each
   switch the bridge reads the setting back (`POST /api/sync`, then the
   status) and faults when the camera did not take it: on the real PIXY the
-  firmware ignores gesture-off (pixyd 551b6b3; see the README). Frigate
+  firmware ignores gesture-off (pixyd 551b6b3, [NNTin/emeet-pixyd#8](https://github.com/NNTin/emeet-pixyd/issues/8)). Frigate
   reads presets at startup: restart it after enabling them.
 - **Authentication**: WS-Security PasswordDigest only; PasswordText is
   refused (`wsse.ErrPasswordText`). Frigate 0.18.4 sends Digest unless a

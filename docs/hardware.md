@@ -133,5 +133,5 @@ gesture changed ... believed=false actual=true"). This happened three
 times, in privacy and in idle, and also with pixyd's command line: the
 firmware ignores the write, or pixyd sends the wrong HID command. The bridge
 therefore reads the setting back after every gesture preset and reports
-"camera did not accept gesture-off" (issue link to follow). Not yet
+"camera did not accept gesture-off" ([NNTin/emeet-pixyd#8](https://github.com/NNTin/emeet-pixyd/issues/8)). Not yet
 measured: what a gesture does in privacy mode.

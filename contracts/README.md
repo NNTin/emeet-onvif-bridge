@@ -111,7 +111,8 @@ or 503 `device.not_found` without a camera. pixyd does not check the camera
 mode for them; the bridge refuses gesture-on in privacy mode (see the
 README). `toggleGesture` is not used: a toggle cannot be retried safely.
 
-The camera can ignore the write (pixyd still answers with the new setting),
+The camera can ignore the write (pixyd still answers with the new setting;
+[NNTin/emeet-pixyd#8](https://github.com/NNTin/emeet-pixyd/issues/8)),
 so after each one the bridge calls `POST /api/sync` (`syncState`), which
 re-asserts the believed camera mode and adopts the gesture setting from the
 camera, and reads `GET /api/status`. Without a camera sync answers 503

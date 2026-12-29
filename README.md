@@ -252,7 +252,7 @@ Known limitation: on a real PIXY with emeet-pixyd 551b6b3 the camera ignores
 `gesture-off`. pixyd answers "gesture off", but reading the camera back
 (`POST /api/sync`) finds gesture control still on, in privacy and in idle,
 also with pixyd's command line. This is a pixyd or firmware problem the
-bridge cannot fix (issue link to follow). The bridge reports it: choosing
+bridge cannot fix ([NNTin/emeet-pixyd#8](https://github.com/NNTin/emeet-pixyd/issues/8)). The bridge reports it: choosing
 `gesture-off` fails with "camera did not accept gesture-off", the warning is
 logged, and since pixyd then knows gesture control is on, PTZ stays refused.
 Until it is fixed, switch gesture control off with the camera's own app.
