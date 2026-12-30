@@ -33,7 +33,6 @@ const (
 	statePresetDoor  = "the camera is online and a preset named door exists"
 	stateNoPresetXyz = "the camera is online and no preset named xyz exists"
 	statePrivacy     = "the camera is online and in privacy mode"
-	stateStreamInUse = "the camera is online and another client is streaming"
 )
 
 func TestMain(m *testing.M) {
@@ -458,7 +457,6 @@ func TestPactStreamRefused(t *testing.T) {
 	}{
 		{stateOffline, "a request for the live view while the camera is offline", "stream.no_device", "no camera device"},
 		{statePrivacy, "a request for the live view in privacy mode", "stream.privacy", "camera in privacy mode"},
-		{stateStreamInUse, "a request for the live view while another client streams", "stream.in_use", "stream already in use"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.code, func(t *testing.T) {

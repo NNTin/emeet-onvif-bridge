@@ -21,9 +21,9 @@
 //     on.
 //   - While the switch is off, hand-gesture control is switched off too
 //     (best effort): what a gesture does in privacy mode is undocumented.
-//     The setting is read back from the camera (sync, then status); the
-//     firmware has been seen to ignore gesture-off, which is logged once and
-//     not retried until gesture control reads off or the switch goes on.
+//     The setting is read back from the camera (sync, then status); a
+//     camera that ignores gesture-off (pixyd before 9cec943,
+//     NNTin/emeet-pixyd#8) is logged once and not retried until gesture control reads off or the switch goes on.
 //
 // Writes that fail (pixyd unreachable, or 503 device.not_found while the
 // camera is unplugged) are retried on the next poll.

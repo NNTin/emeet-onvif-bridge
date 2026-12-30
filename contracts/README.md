@@ -7,7 +7,7 @@ view from in the deployment (see [The live view](#the-live-view)).
 
 | Path | What it is |
 | --- | --- |
-| `provider/emeet-pixyd.openapi.json` | The provider's OpenAPI description, pinned at the emeet-pixyd build the bridge is tested with: commit `d54624438da6e3056922472a6f81033509003f3e` of [NNTin/emeet-pixyd](https://github.com/NNTin/emeet-pixyd) (`website/public/openapi.json`, `info.version` is `dev` in the repository and the commit SHA on a nix build). The pixyd client in `internal/pixyd/pixydapi` is generated from it. |
+| `provider/emeet-pixyd.openapi.json` | The provider's OpenAPI description, pinned at the emeet-pixyd build the bridge is tested with: commit `9cec9439896b8f7586734de2e2c56b4f92d8e4bd` of [NNTin/emeet-pixyd](https://github.com/NNTin/emeet-pixyd) (`website/public/openapi.json`, `info.version` is `dev` in the repository and the commit SHA on a nix build). The pixyd client in `internal/pixyd/pixydapi` is generated from it. |
 | `provider/emeet-pixyd.rev` | The same commit, read by CI and `scripts/verify-real-pixyd.sh` to build the real daemon. |
 | `pacts/emeet-onvif-bridge-emeet-pixyd.json` | The consumer pact (Pact specification v3), written by the consumer tests in `internal/pixyd/pact_test.go`. Do not edit it by hand. |
 
@@ -85,7 +85,6 @@ CI.
 | the camera is offline: health probe (503), daemon status (`online: false`), pan move, privacy and idle, gesture on and off, sync (503 `device.not_found`), live view (503 `stream.no_device`) | verified | verified |
 | the camera is online and idle: health, status, position, center, absolute pan, tilt and zoom, privacy on, gesture on and off, sync, live view (200 `multipart/x-mixed-replace`) | skipped: need a connected camera | verified |
 | the camera is online and in privacy mode: idle (leave privacy), live view (503 `stream.privacy`) | skipped: without a camera the mode write fails and the stream answers `stream.no_device` first | verified |
-| the camera is online and another client is streaming: live view (503 `stream.in_use`) | skipped: without a camera no stream holds the slot | verified |
 | the camera is online and a preset named door exists: list, save, load, delete | skipped: a preset cannot be saved without a camera, and the state says online | verified |
 | the camera is online and no preset named xyz exists: load xyz (404) | skipped: the state says online; pixyd without a camera is offline | verified |
 
@@ -111,9 +110,11 @@ or 503 `device.not_found` without a camera. pixyd does not check the camera
 mode for them; the bridge refuses gesture-on in privacy mode (see the
 README). `toggleGesture` is not used: a toggle cannot be retried safely.
 
-The camera can ignore the write (pixyd still answers with the new setting;
-[NNTin/emeet-pixyd#8](https://github.com/NNTin/emeet-pixyd/issues/8)),
-so after each one the bridge calls `POST /api/sync` (`syncState`), which
+The camera can ignore the write while pixyd still answers with the new
+setting: builds before the pinned commit sent a wrong gesture command
+([NNTin/emeet-pixyd#8](https://github.com/NNTin/emeet-pixyd/issues/8),
+fixed by [NNTin/emeet-pixyd#9](https://github.com/NNTin/emeet-pixyd/pull/9)).
+So after each one the bridge calls `POST /api/sync` (`syncState`), which
 re-asserts the believed camera mode and adopts the gesture setting from the
 camera, and reads `GET /api/status`. Without a camera sync answers 503
 `device.not_found`.
@@ -129,12 +130,16 @@ status and the content type, not the frames:
 - 200 with `Content-Type: multipart/x-mixed-replace; boundary=frame`. The
   value is matched exactly: Pact compares `Content-Type` as a media type with
   its parameters and fails a regex matcher on it even for an equal value.
-- 503 with a problem body and the code `stream.no_device` (camera offline),
-  `stream.privacy` (privacy mode) or `stream.in_use` (another client holds
-  the only slot).
+- 503 with a problem body and the code `stream.no_device` (camera offline)
+  or `stream.privacy` (privacy mode).
 
-pixyd can also refuse with `stream.ffmpeg_missing`, `stream.no_first_frame`
-and, on newer builds, `stream.retry_cooldown` (see the quirks below). The
+At the pinned commit pixyd serves any number of viewers from one capture
+([NNTin/emeet-pixyd#4](https://github.com/NNTin/emeet-pixyd/issues/4)), so
+there is no "another client is streaming" refusal any more; older builds
+answered `stream.in_use` and, briefly, `stream.retry_cooldown`. pixyd can
+also refuse with `stream.ffmpeg_missing`, `stream.start_error`,
+`stream.pipe_error`, `stream.no_first_frame`, `stream.not_supported` and
+`stream.shutdown` (see the quirks below). The
 consumer treats every 503 the same way, whatever the code: the stream is
 unavailable for now. go2rtc logs the failed source and opens it again on the
 next consumer request, and Frigate's ffmpeg reconnects to go2rtc; nothing in
@@ -169,11 +174,9 @@ and update the commit above and in `provider/emeet-pixyd.rev`, then run
   validating.
 - The 503 response of `GET /api/health` is declared with the `Health` schema
   (which is what the daemon sends), but its example is a problem-details body.
-- `GET /api/stream` describes four 503 codes (`stream.in_use`,
-  `stream.privacy`, `stream.no_device`, `stream.ffmpeg_missing`), but the
-  daemon's code returns more: `stream.no_first_frame` when ffmpeg writes no
-  frame in time (at the pinned commit), `stream.retry_cooldown` for a request
-  inside the 1 s spawn cooldown (on master, not yet at the pinned commit),
-  and `stream.not_supported`, `stream.pipe_error` and `stream.start_error`
-  for internal failures. The spec's `Problem` schema leaves `code` open, so
-  the pact stays valid; the consumer must not assume the list is complete.
+- `GET /api/stream` describes its 503 codes only in the operation's
+  description (`stream.no_device`, `stream.privacy`, `stream.ffmpeg_missing`,
+  `stream.start_error`, `stream.pipe_error`, `stream.no_first_frame`,
+  `stream.not_supported`, `stream.shutdown` at the pinned commit). The
+  spec's `Problem` schema leaves `code` open, so the pact stays valid; the
+  consumer must not assume the list is complete.

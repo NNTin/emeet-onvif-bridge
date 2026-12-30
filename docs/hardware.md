@@ -112,11 +112,10 @@ Frames average 11.2 KB at 640x360.
 
 The optional gesture presets (`-gesture-presets`) switch the camera's
 hand-gesture control through emeet-pixyd's `gesture-on` and `gesture-off`.
-At the pinned emeet-pixyd revision these only write the HID gesture flag:
-pixyd does not check the camera mode, and neither its source nor its docs
-say what the firmware's gestures do while the lens is covered (whether a
-palm gesture can start tracking or leave privacy). pixyd's own TODO #368
-also doubts that the gesture write reaches the hardware on every camera.
+These only write the camera's gesture setting: pixyd does not check the
+camera mode, and neither its source nor its docs say what the firmware's
+gestures do while the lens is covered (whether a palm gesture can start
+tracking or leave privacy).
 
 So the bridge treats it as unsafe: `gesture-on` is refused unless pixyd
 reports the camera online and out of privacy mode, while `gesture-off` is
@@ -133,5 +132,25 @@ gesture changed ... believed=false actual=true"). This happened three
 times, in privacy and in idle, and also with pixyd's command line: the
 firmware ignores the write, or pixyd sends the wrong HID command. The bridge
 therefore reads the setting back after every gesture preset and reports
-"camera did not accept gesture-off" ([NNTin/emeet-pixyd#8](https://github.com/NNTin/emeet-pixyd/issues/8)). Not yet
-measured: what a gesture does in privacy mode.
+"camera did not accept gesture-off".
+
+**Fixed** in emeet-pixyd by
+[NNTin/emeet-pixyd#9](https://github.com/NNTin/emeet-pixyd/pull/9)
+([#8](https://github.com/NNTin/emeet-pixyd/issues/8)): pixyd sent the wrong
+gesture command. Builds from 9cec943 on send the right one, and the camera
+applies gesture-off and gesture-on, which sync reads back. On 2026-12-30,
+with a build carrying the fix (b072c04), `GotoPreset gesture-off` through
+the bridge succeeded and gesture control read back off. The read-back and
+its fault stay, for older pixyd builds and any other camera that ignores the
+write.
+
+Palm gestures (from
+[NNTin/emeet-pixyd#12](https://github.com/NNTin/emeet-pixyd/issues/12); this
+predates #9):
+
+- A palm acts only while the camera is tracking with an active stream.
+- A tracking stop caused by a palm is not observed by pixyd or the bridge:
+  pixyd keeps believing `tracking`, so the bridge keeps refusing PTZ until
+  the mode is set again.
+
+Not yet measured: what a gesture does in privacy mode.

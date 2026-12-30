@@ -638,69 +638,6 @@
       }
     },
     {
-      "description": "a request for the live view while another client streams",
-      "providerStates": [
-        {
-          "name": "the camera is online and another client is streaming"
-        }
-      ],
-      "request": {
-        "method": "GET",
-        "path": "/api/stream"
-      },
-      "response": {
-        "body": {
-          "code": "stream.in_use",
-          "detail": "stream already in use",
-          "status": 503,
-          "title": "Error"
-        },
-        "headers": {
-          "Content-Type": "application/problem+json"
-        },
-        "matchingRules": {
-          "body": {
-            "$.detail": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "type"
-                }
-              ]
-            },
-            "$.status": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "integer"
-                }
-              ]
-            },
-            "$.title": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "type"
-                }
-              ]
-            }
-          },
-          "header": {
-            "Content-Type": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "regex",
-                  "regex": "^application/problem\\+json"
-                }
-              ]
-            }
-          }
-        },
-        "status": 503
-      }
-    },
-    {
       "description": "a request for the live view while the camera is offline",
       "providerStates": [
         {

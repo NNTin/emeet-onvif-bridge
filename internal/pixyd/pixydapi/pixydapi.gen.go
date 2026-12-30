@@ -167,6 +167,21 @@ type ErrorDetail struct {
 	Value any `json:"value,omitempty"`
 }
 
+// FirmwareInfo defines model for FirmwareInfo.
+type FirmwareInfo struct {
+	// Current Firmware version the camera reports (for example 2.0.4).
+	Current string `json:"current"`
+
+	// Latest Newest camera firmware version the vendor manifest publishes (for example 2.0.5).
+	Latest string `json:"latest"`
+
+	// UpdateAvailable True while the vendor manifest publishes a newer camera firmware than the camera runs.
+	UpdateAvailable bool `json:"updateAvailable"`
+
+	// UpdateUrl Firmware download URL from the vendor manifest; the update is applied with the EMEET STUDIO app, never by this daemon.
+	UpdateUrl string `json:"updateUrl"`
+}
+
 // Health defines model for Health.
 type Health struct {
 	// Camera Desired camera mode (the user's intent).
@@ -306,6 +321,9 @@ type Status struct {
 
 	// Device Video device path of the camera (for example /dev/video0); empty while offline.
 	Device string `json:"device"`
+
+	// Firmware Camera-firmware verdict from the daily vendor manifest check; absent while the check is off or no verdict exists. The daemon never flashes; updates are applied with the EMEET STUDIO app.
+	Firmware *FirmwareInfo `json:"firmware,omitempty"`
 
 	// Gesture True while hand-gesture control is enabled.
 	Gesture bool `json:"gesture"`
@@ -447,7 +465,7 @@ type ClientInterface interface {
 
 	// CenterCamera Move every axis to its home position
 	//
-	// Moves pan and tilt to 0 and zoom to the wide end, and answers with the position the camera reports afterwards. Stops tracking first if it is active.
+	// Moves pan and tilt to 0 and zoom to the wide end, and answers with that commanded position; getPTZ reports the camera's position once the move settles. Stops tracking first if it is active.
 	//
 	// Corresponds with POST /api/center (the `CenterCamera` operationId).
 	CenterCamera(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -496,14 +514,14 @@ type ClientInterface interface {
 
 	// LoadPreset Move the camera to a preset
 	//
-	// Moves every axis to the saved position and answers with the position the camera reports afterwards.
+	// Moves every axis to the saved position and answers with that commanded position; getPTZ reports the camera's position once the move settles.
 	//
 	// Corresponds with POST /api/preset/load/{name} (the `LoadPreset` operationId).
 	LoadPreset(ctx context.Context, name string, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// SavePreset Save the current position as a preset
 	//
-	// Stores the camera's current position under the name. An existing preset of that name is replaced. Answers 503 while the camera is offline.
+	// Stores the camera's current position under the name. An existing preset of that name is replaced. Answers 503 while the camera is offline, and with code `ptz.position_unknown` when the camera did not report its position (nothing is stored then).
 	//
 	// Corresponds with POST /api/preset/save/{name} (the `SavePreset` operationId).
 	SavePreset(ctx context.Context, name string, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -517,7 +535,7 @@ type ClientInterface interface {
 
 	// GetPTZ Read the camera position
 	//
-	// The current pan, tilt and zoom, read back from the hardware (cached for a moment after a move). Answers 503 while the camera is offline.
+	// The current pan, tilt and zoom: the position the daemon commanded or last read back from the hardware, cached for a moment after a move. Answers 503 while the camera is offline, and with code `ptz.position_unknown` while it is online but has not reported a position.
 	//
 	// Corresponds with GET /api/ptz (the `GetPTZ` operationId).
 	GetPTZ(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -585,7 +603,7 @@ type ClientInterface interface {
 
 	// GetStream Stream the live view
 	//
-	// A Motion-JPEG stream of the live view, one connection at a time. Answers 503 with `stream.in_use` while another client streams, `stream.privacy` while privacy is the intent, `stream.no_device` while the camera is offline and `stream.ffmpeg_missing` when ffmpeg is not installed.
+	// A Motion-JPEG stream of the live view. Any number of viewers share one capture (one ffmpeg process): viewers come and go without interrupting the others, a slow viewer skips frames instead of holding the others back, and a frame identical to the previous one is not sent again. While nothing new arrives, the last frame is re-sent once a second with the part header `X-Frame-Repeat: 1`, so a consumer that counts captures can skip it. Privacy ends every stream. Answers 503 with `stream.no_device` while the camera is offline, `stream.privacy` while privacy is the intent, `stream.ffmpeg_missing` when ffmpeg is not installed, `stream.start_error` when ffmpeg cannot be started, `stream.pipe_error` when the ffmpeg output cannot be opened, `stream.no_first_frame` when ffmpeg delivered no frame within 5 s, `stream.not_supported` when the connection cannot stream and `stream.shutdown` while the daemon shuts down.
 	//
 	// Corresponds with GET /api/stream (the `GetStream` operationId).
 	GetStream(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -600,7 +618,7 @@ type ClientInterface interface {
 
 // CenterCamera Move every axis to its home position
 //
-// Moves pan and tilt to 0 and zoom to the wide end, and answers with the position the camera reports afterwards. Stops tracking first if it is active.
+// Moves pan and tilt to 0 and zoom to the wide end, and answers with that commanded position; getPTZ reports the camera's position once the move settles. Stops tracking first if it is active.
 //
 // Corresponds with POST /api/center (the `CenterCamera` operationId).
 func (c *Client) CenterCamera(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -719,7 +737,7 @@ func (c *Client) DeletePreset(ctx context.Context, name string, reqEditors ...Re
 
 // LoadPreset Move the camera to a preset
 //
-// Moves every axis to the saved position and answers with the position the camera reports afterwards.
+// Moves every axis to the saved position and answers with that commanded position; getPTZ reports the camera's position once the move settles.
 //
 // Corresponds with POST /api/preset/load/{name} (the `LoadPreset` operationId).
 func (c *Client) LoadPreset(ctx context.Context, name string, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -736,7 +754,7 @@ func (c *Client) LoadPreset(ctx context.Context, name string, reqEditors ...Requ
 
 // SavePreset Save the current position as a preset
 //
-// Stores the camera's current position under the name. An existing preset of that name is replaced. Answers 503 while the camera is offline.
+// Stores the camera's current position under the name. An existing preset of that name is replaced. Answers 503 while the camera is offline, and with code `ptz.position_unknown` when the camera did not report its position (nothing is stored then).
 //
 // Corresponds with POST /api/preset/save/{name} (the `SavePreset` operationId).
 func (c *Client) SavePreset(ctx context.Context, name string, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -770,7 +788,7 @@ func (c *Client) EnablePrivacy(ctx context.Context, reqEditors ...RequestEditorF
 
 // GetPTZ Read the camera position
 //
-// The current pan, tilt and zoom, read back from the hardware (cached for a moment after a move). Answers 503 while the camera is offline.
+// The current pan, tilt and zoom: the position the daemon commanded or last read back from the hardware, cached for a moment after a move. Answers 503 while the camera is offline, and with code `ptz.position_unknown` while it is online but has not reported a position.
 //
 // Corresponds with GET /api/ptz (the `GetPTZ` operationId).
 func (c *Client) GetPTZ(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -918,7 +936,7 @@ func (c *Client) GetStatus(ctx context.Context, reqEditors ...RequestEditorFn) (
 
 // GetStream Stream the live view
 //
-// A Motion-JPEG stream of the live view, one connection at a time. Answers 503 with `stream.in_use` while another client streams, `stream.privacy` while privacy is the intent, `stream.no_device` while the camera is offline and `stream.ffmpeg_missing` when ffmpeg is not installed.
+// A Motion-JPEG stream of the live view. Any number of viewers share one capture (one ffmpeg process): viewers come and go without interrupting the others, a slow viewer skips frames instead of holding the others back, and a frame identical to the previous one is not sent again. While nothing new arrives, the last frame is re-sent once a second with the part header `X-Frame-Repeat: 1`, so a consumer that counts captures can skip it. Privacy ends every stream. Answers 503 with `stream.no_device` while the camera is offline, `stream.privacy` while privacy is the intent, `stream.ffmpeg_missing` when ffmpeg is not installed, `stream.start_error` when ffmpeg cannot be started, `stream.pipe_error` when the ffmpeg output cannot be opened, `stream.no_first_frame` when ffmpeg delivered no frame within 5 s, `stream.not_supported` when the connection cannot stream and `stream.shutdown` while the daemon shuts down.
 //
 // Corresponds with GET /api/stream (the `GetStream` operationId).
 func (c *Client) GetStream(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -1515,7 +1533,7 @@ type ClientWithResponsesInterface interface {
 
 	// CenterCameraWithResponse Move every axis to its home position
 	//
-	// Moves pan and tilt to 0 and zoom to the wide end, and answers with the position the camera reports afterwards. Stops tracking first if it is active.
+	// Moves pan and tilt to 0 and zoom to the wide end, and answers with that commanded position; getPTZ reports the camera's position once the move settles. Stops tracking first if it is active.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -1578,7 +1596,7 @@ type ClientWithResponsesInterface interface {
 
 	// LoadPresetWithResponse Move the camera to a preset
 	//
-	// Moves every axis to the saved position and answers with the position the camera reports afterwards.
+	// Moves every axis to the saved position and answers with that commanded position; getPTZ reports the camera's position once the move settles.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -1587,7 +1605,7 @@ type ClientWithResponsesInterface interface {
 
 	// SavePresetWithResponse Save the current position as a preset
 	//
-	// Stores the camera's current position under the name. An existing preset of that name is replaced. Answers 503 while the camera is offline.
+	// Stores the camera's current position under the name. An existing preset of that name is replaced. Answers 503 while the camera is offline, and with code `ptz.position_unknown` when the camera did not report its position (nothing is stored then).
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -1605,7 +1623,7 @@ type ClientWithResponsesInterface interface {
 
 	// GetPTZWithResponse Read the camera position
 	//
-	// The current pan, tilt and zoom, read back from the hardware (cached for a moment after a move). Answers 503 while the camera is offline.
+	// The current pan, tilt and zoom: the position the daemon commanded or last read back from the hardware, cached for a moment after a move. Answers 503 while the camera is offline, and with code `ptz.position_unknown` while it is online but has not reported a position.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -1677,7 +1695,7 @@ type ClientWithResponsesInterface interface {
 
 	// GetStreamWithResponse Stream the live view
 	//
-	// A Motion-JPEG stream of the live view, one connection at a time. Answers 503 with `stream.in_use` while another client streams, `stream.privacy` while privacy is the intent, `stream.no_device` while the camera is offline and `stream.ffmpeg_missing` when ffmpeg is not installed.
+	// A Motion-JPEG stream of the live view. Any number of viewers share one capture (one ffmpeg process): viewers come and go without interrupting the others, a slow viewer skips frames instead of holding the others back, and a frame identical to the previous one is not sent again. While nothing new arrives, the last frame is re-sent once a second with the part header `X-Frame-Repeat: 1`, so a consumer that counts captures can skip it. Privacy ends every stream. Answers 503 with `stream.no_device` while the camera is offline, `stream.privacy` while privacy is the intent, `stream.ffmpeg_missing` when ffmpeg is not installed, `stream.start_error` when ffmpeg cannot be started, `stream.pipe_error` when the ffmpeg output cannot be opened, `stream.no_first_frame` when ffmpeg delivered no frame within 5 s, `stream.not_supported` when the connection cannot stream and `stream.shutdown` while the daemon shuts down.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -2715,7 +2733,7 @@ func (r SyncStateResponse) ContentType() string {
 
 // CenterCameraWithResponse Move every axis to its home position
 //
-// Moves pan and tilt to 0 and zoom to the wide end, and answers with the position the camera reports afterwards. Stops tracking first if it is active.
+// Moves pan and tilt to 0 and zoom to the wide end, and answers with that commanded position; getPTZ reports the camera's position once the move settles. Stops tracking first if it is active.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -2820,7 +2838,7 @@ func (c *ClientWithResponses) DeletePresetWithResponse(ctx context.Context, name
 
 // LoadPresetWithResponse Move the camera to a preset
 //
-// Moves every axis to the saved position and answers with the position the camera reports afterwards.
+// Moves every axis to the saved position and answers with that commanded position; getPTZ reports the camera's position once the move settles.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -2835,7 +2853,7 @@ func (c *ClientWithResponses) LoadPresetWithResponse(ctx context.Context, name s
 
 // SavePresetWithResponse Save the current position as a preset
 //
-// Stores the camera's current position under the name. An existing preset of that name is replaced. Answers 503 while the camera is offline.
+// Stores the camera's current position under the name. An existing preset of that name is replaced. Answers 503 while the camera is offline, and with code `ptz.position_unknown` when the camera did not report its position (nothing is stored then).
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -2865,7 +2883,7 @@ func (c *ClientWithResponses) EnablePrivacyWithResponse(ctx context.Context, req
 
 // GetPTZWithResponse Read the camera position
 //
-// The current pan, tilt and zoom, read back from the hardware (cached for a moment after a move). Answers 503 while the camera is offline.
+// The current pan, tilt and zoom: the position the daemon commanded or last read back from the hardware, cached for a moment after a move. Answers 503 while the camera is offline, and with code `ptz.position_unknown` while it is online but has not reported a position.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -2985,7 +3003,7 @@ func (c *ClientWithResponses) GetStatusWithResponse(ctx context.Context, reqEdit
 
 // GetStreamWithResponse Stream the live view
 //
-// A Motion-JPEG stream of the live view, one connection at a time. Answers 503 with `stream.in_use` while another client streams, `stream.privacy` while privacy is the intent, `stream.no_device` while the camera is offline and `stream.ffmpeg_missing` when ffmpeg is not installed.
+// A Motion-JPEG stream of the live view. Any number of viewers share one capture (one ffmpeg process): viewers come and go without interrupting the others, a slow viewer skips frames instead of holding the others back, and a frame identical to the previous one is not sent again. While nothing new arrives, the last frame is re-sent once a second with the part header `X-Frame-Repeat: 1`, so a consumer that counts captures can skip it. Privacy ends every stream. Answers 503 with `stream.no_device` while the camera is offline, `stream.privacy` while privacy is the intent, `stream.ffmpeg_missing` when ffmpeg is not installed, `stream.start_error` when ffmpeg cannot be started, `stream.pipe_error` when the ffmpeg output cannot be opened, `stream.no_first_frame` when ffmpeg delivered no frame within 5 s, `stream.not_supported` when the connection cannot stream and `stream.shutdown` while the daemon shuts down.
 //
 // Returns a wrapper object for the known response body format(s).
 //

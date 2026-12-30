@@ -11,18 +11,23 @@ import (
 const StreamContentType = "multipart/x-mixed-replace"
 
 // StreamRefusalCodes are the problem codes emeet-pixyd answers GET
-// /api/stream with (HTTP 503) when it cannot stream. The provider spec
-// lists the first four; the daemon's code also returns stream.no_first_frame
-// (ffmpeg wrote no frame in time) and, on newer builds, stream.retry_cooldown
-// (a request inside the 1 s spawn cooldown). All of them are temporary from
-// the consumer's point of view: the reader (go2rtc) retries later. A code not
-// in this list is treated the same way; see contracts/README.md.
+// /api/stream with (HTTP 503) when it cannot stream: the codes the pinned
+// provider spec lists, then two of builds before NNTin/emeet-pixyd#4, which
+// served one client at a time (stream.in_use while another client streamed,
+// stream.retry_cooldown inside the 1 s spawn cooldown). All of them are
+// temporary from the consumer's point of view: the reader (go2rtc) retries
+// later. A code not in this list is treated the same way; see
+// contracts/README.md.
 var StreamRefusalCodes = []string{
-	"stream.in_use",
-	"stream.privacy",
 	"stream.no_device",
+	"stream.privacy",
 	"stream.ffmpeg_missing",
+	"stream.start_error",
+	"stream.pipe_error",
 	"stream.no_first_frame",
+	"stream.not_supported",
+	"stream.shutdown",
+	"stream.in_use",
 	"stream.retry_cooldown",
 }
 
@@ -36,7 +41,7 @@ type Stream struct {
 
 // OpenStream sends GET /api/stream, the request go2rtc reads the live view
 // with. The bridge itself does not read the stream (go2rtc is the only reader
-// in the deployment, and pixyd serves one client at a time); OpenStream exists
+// in the deployment); OpenStream exists
 // so that the contract tests cover the request go2rtc depends on.
 //
 // A refusal is returned as an *Error with HTTP status 503 and one of
