@@ -132,13 +132,13 @@ func TestStreamAndSnapshot(t *testing.T) {
 	if b, _ := io.ReadAll(io.LimitReader(part, 1<<20)); part.Header.Get("Content-Type") != "image/jpeg" || !bytes.HasPrefix(b, []byte{0xFF, 0xD8}) {
 		t.Fatalf("first part: %v, %d bytes", part.Header, len(b))
 	}
-	// One viewer at a time.
+	// Several viewers at a time, as emeet-pixyd since NNTin/emeet-pixyd#4.
 	second, err := http.Get(srv.URL + "/api/stream")
 	if err != nil {
 		t.Fatal(err)
 	}
 	second.Body.Close()
-	if second.StatusCode != 503 {
+	if second.StatusCode != 200 {
 		t.Errorf("second viewer: %d", second.StatusCode)
 	}
 	// Privacy ends the stream and refuses new ones.

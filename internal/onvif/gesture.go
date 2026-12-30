@@ -29,8 +29,9 @@ const (
 // one could open the lens. While gesture control is on, the PTZ guard
 // refuses moves, as before.
 //
-// Read-back: the firmware can ignore pixyd's gesture write (seen on a real
-// PIXY with gesture-off: pixyd answers and believes "off", the camera stays
+// Read-back: the camera can ignore pixyd's gesture write (seen on a real
+// PIXY with gesture-off and pixyd before 9cec943, which sent a wrong command,
+// NNTin/emeet-pixyd#8: pixyd answers and believes "off", the camera stays
 // on). After each write the bridge asks pixyd to sync with the camera and
 // reads the status; if the camera did not take the setting, GotoPreset
 // fails with a fault saying so, and the warning is logged. pixyd then

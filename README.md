@@ -24,7 +24,9 @@ to pixyd, `-rtsp-host`, go2rtc without the bridge) is out of scope for now
 and untested; see [#1](https://github.com/NNTin/emeet-onvif-bridge/issues/1).
 
 The bridge does not stream video. go2rtc on the camera host is the only
-reader of emeet-pixyd's MJPEG stream (which allows one viewer) and serves it
+reader of emeet-pixyd's MJPEG stream (builds before
+[NNTin/emeet-pixyd#4](https://github.com/NNTin/emeet-pixyd/issues/4) allow
+one viewer; newer ones share one capture among several) and serves it
 as MJPEG over RTSP, without re-encoding; Frigate converts it to H.264. go2rtc
 reads the stream only while a client watches, and pixyd refuses it in
 privacy mode. Snapshots come from go2rtc's frame endpoint on loopback, so
@@ -248,14 +250,15 @@ while the camera is in privacy mode (switched off in Frigate); `gesture-off`
 always works while the camera is online. Frigate reads the presets when it
 starts: restart Frigate after enabling the option or renaming the presets.
 
-Known limitation: on a real PIXY with emeet-pixyd 551b6b3 the camera ignores
-`gesture-off`. pixyd answers "gesture off", but reading the camera back
-(`POST /api/sync`) finds gesture control still on, in privacy and in idle,
-also with pixyd's command line. This is a pixyd or firmware problem the
-bridge cannot fix ([NNTin/emeet-pixyd#8](https://github.com/NNTin/emeet-pixyd/issues/8)). The bridge reports it: choosing
-`gesture-off` fails with "camera did not accept gesture-off", the warning is
-logged, and since pixyd then knows gesture control is on, PTZ stays refused.
-Until it is fixed, switch gesture control off with the camera's own app.
+Use emeet-pixyd 9cec943 or newer. Older builds sent a wrong gesture command
+that the camera ignored: pixyd answered "gesture off", but reading the camera
+back (`POST /api/sync`) found gesture control still on, in privacy and in
+idle ([NNTin/emeet-pixyd#8](https://github.com/NNTin/emeet-pixyd/issues/8),
+fixed by [NNTin/emeet-pixyd#9](https://github.com/NNTin/emeet-pixyd/pull/9)).
+The bridge still checks every switch: when the camera does not take it,
+choosing `gesture-off` fails with "camera did not accept gesture-off", the
+warning is logged, and since pixyd then knows gesture control is on, PTZ
+stays refused.
 
 ### The camera switch in Frigate is the privacy switch
 
@@ -282,7 +285,7 @@ Privacy is the safe state:
 - While the camera is off, hand-gesture control is switched off too, best
   effort (what a gesture does in privacy mode is undocumented): with
   `POST /api/gesture-off`, then read back with `POST /api/sync` and the
-  status. A camera that does not take it (the known limitation above) is
+  status. A camera that does not take it (pixyd before 9cec943, above) is
   logged once and not retried until gesture control reads off or the camera
   is switched on and off again in Frigate; privacy does not depend on it.
 - A bridge restart while the camera is on and open sends nothing, so there

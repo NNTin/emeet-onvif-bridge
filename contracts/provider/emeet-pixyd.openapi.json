@@ -270,7 +270,7 @@
     },
     "/api/center": {
       "post": {
-        "description": "Moves pan and tilt to 0 and zoom to the wide end, and answers with the position the camera reports afterwards. Stops tracking first if it is active.",
+        "description": "Moves pan and tilt to 0 and zoom to the wide end, and answers with that commanded position; getPTZ reports the camera's position once the move settles. Stops tracking first if it is active.",
         "operationId": "centerCamera",
         "responses": {
           "200": {
@@ -763,7 +763,7 @@
     },
     "/api/preset/load/{name}": {
       "post": {
-        "description": "Moves every axis to the saved position and answers with the position the camera reports afterwards.",
+        "description": "Moves every axis to the saved position and answers with that commanded position; getPTZ reports the camera's position once the move settles.",
         "operationId": "loadPreset",
         "parameters": [
           {
@@ -1104,7 +1104,7 @@
     },
     "/api/preset/save/{name}": {
       "post": {
-        "description": "Stores the camera's current position under the name. An existing preset of that name is replaced. Answers 503 while the camera is offline.",
+        "description": "Stores the camera's current position under the name. An existing preset of that name is replaced. Answers 503 while the camera is offline, and with code `ptz.position_unknown` when the camera did not report its position (nothing is stored then).",
         "operationId": "savePreset",
         "parameters": [
           {
@@ -1310,7 +1310,7 @@
     },
     "/api/ptz": {
       "get": {
-        "description": "The current pan, tilt and zoom, read back from the hardware (cached for a moment after a move). Answers 503 while the camera is offline.",
+        "description": "The current pan, tilt and zoom: the position the daemon commanded or last read back from the hardware, cached for a moment after a move. Answers 503 while the camera is offline, and with code `ptz.position_unknown` while it is online but has not reported a position.",
         "operationId": "getPTZ",
         "responses": {
           "200": {
@@ -2184,7 +2184,7 @@
     },
     "/api/stream": {
       "get": {
-        "description": "A Motion-JPEG stream of the live view, one connection at a time. Answers 503 with `stream.in_use` while another client streams, `stream.privacy` while privacy is the intent, `stream.no_device` while the camera is offline and `stream.ffmpeg_missing` when ffmpeg is not installed.",
+        "description": "A Motion-JPEG stream of the live view. Any number of viewers share one capture (one ffmpeg process): viewers come and go without interrupting the others, a slow viewer skips frames instead of holding the others back, and a frame identical to the previous one is not sent again. While nothing new arrives, the last frame is re-sent once a second with the part header `X-Frame-Repeat: 1`, so a consumer that counts captures can skip it. Privacy ends every stream. Answers 503 with `stream.no_device` while the camera is offline, `stream.privacy` while privacy is the intent, `stream.ffmpeg_missing` when ffmpeg is not installed, `stream.start_error` when ffmpeg cannot be started, `stream.pipe_error` when the ffmpeg output cannot be opened, `stream.no_first_frame` when ffmpeg delivered no frame within 5 s, `stream.not_supported` when the connection cannot stream and `stream.shutdown` while the daemon shuts down.",
         "operationId": "getStream",
         "responses": {
           "200": {
@@ -2554,6 +2554,34 @@
         },
         "type": "object"
       },
+      "FirmwareInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "current": {
+            "description": "Firmware version the camera reports (for example 2.0.4).",
+            "type": "string"
+          },
+          "latest": {
+            "description": "Newest camera firmware version the vendor manifest publishes (for example 2.0.5).",
+            "type": "string"
+          },
+          "updateAvailable": {
+            "description": "True while the vendor manifest publishes a newer camera firmware than the camera runs.",
+            "type": "boolean"
+          },
+          "updateUrl": {
+            "description": "Firmware download URL from the vendor manifest; the update is applied with the EMEET STUDIO app, never by this daemon.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "current",
+          "latest",
+          "updateAvailable",
+          "updateUrl"
+        ],
+        "type": "object"
+      },
       "Health": {
         "additionalProperties": false,
         "properties": {
@@ -2897,6 +2925,10 @@
           "device": {
             "description": "Video device path of the camera (for example /dev/video0); empty while offline.",
             "type": "string"
+          },
+          "firmware": {
+            "$ref": "#/components/schemas/FirmwareInfo",
+            "description": "Camera-firmware verdict from the daily vendor manifest check; absent while the check is off or no verdict exists. The daemon never flashes; updates are applied with the EMEET STUDIO app."
           },
           "gesture": {
             "description": "True while hand-gesture control is enabled.",

@@ -235,9 +235,9 @@ in
         assert codec == "mjpeg", codec
         client.fail("ffprobe -v error -rtsp_transport tcp " + shlex.quote(rtsp.format("wrong")))
 
-    with subtest("go2rtc is the only stream reader"):
-        # fake-pixyd serves one stream at a time: a second reader would
-        # make the snapshot fail while RTSP streams.
+    with subtest("snapshots work while RTSP streams"):
+        # Snapshots come from go2rtc's frame endpoint, so they share go2rtc's
+        # one reader of pixyd's stream instead of opening a second one.
         client.succeed(
             "ffmpeg -nostdin -v error -rtsp_transport tcp -i " + shlex.quote(rtsp.format(pw))
             + " -t 8 -f null - >/tmp/ffmpeg.log 2>&1 &"

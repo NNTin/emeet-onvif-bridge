@@ -76,30 +76,19 @@ func (d *Daemon) serveSnapshot(w http.ResponseWriter, _ *http.Request) {
 	w.Write(img)
 }
 
-// serveStream serves multipart MJPEG to one client at a time, like
-// emeet-pixyd. It ends when the client leaves, privacy is switched on or
-// the frame limit is reached.
+// serveStream serves multipart MJPEG to any number of clients, like
+// emeet-pixyd since NNTin/emeet-pixyd#4 (older builds served one client and
+// refused the others with stream.in_use). It ends when the client leaves,
+// privacy is switched on or the frame limit is reached.
 func (d *Daemon) serveStream(w http.ResponseWriter, r *http.Request) {
 	d.mu.Lock()
-	// emeet-pixyd takes the stream slot before it checks the device.
-	if d.streaming || d.otherReader {
-		d.mu.Unlock()
-		problem(w, 503, "stream.in_use", "stream already in use")
-		return
-	}
 	if d.mediaRefusal(w, "stream.no_device", true) {
 		d.mu.Unlock()
 		return
 	}
-	d.streaming = true
 	d.streams++
 	limit := d.frameLimit
 	d.mu.Unlock()
-	defer func() {
-		d.mu.Lock()
-		d.streaming = false
-		d.mu.Unlock()
-	}()
 
 	w.Header().Set("Content-Type", "multipart/x-mixed-replace; boundary="+boundary)
 	w.Header().Set("Cache-Control", "no-store")

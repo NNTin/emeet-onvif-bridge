@@ -25,7 +25,10 @@ Design and plan: issue #5; one step issue per pull request (#6 to #10).
   unsupported and untested; do not build on it.
 - **Video**: the bridge does not stream itself. go2rtc on the camera host is
   the only reader of pixyd's MJPEG stream and serves it as RTSP; Frigate
-  converts it to H.264.
+  converts it to H.264. pixyd serves several viewers since
+  [NNTin/emeet-pixyd#4](https://github.com/NNTin/emeet-pixyd/issues/4), so
+  another reader no longer takes go2rtc's stream, but the deployment keeps
+  one reader.
 - **v1 scope**: manual PTZ (continuous, relative, absolute) and presets.
   Frigate's ONVIF autotracking is not a goal (the camera tracks by itself;
   Frigate does object detection). `GetStatus` MoveStatus is a travel-time
@@ -45,9 +48,13 @@ Design and plan: issue #5; one step issue per pull request (#6 to #10).
   (in the contract). They are listed after pixyd's presets, cannot be saved
   or removed, and hide a pixyd preset of the same name (logged). After each
   switch the bridge reads the setting back (`POST /api/sync`, then the
-  status) and faults when the camera did not take it: on the real PIXY the
-  firmware ignores gesture-off (pixyd 551b6b3, [NNTin/emeet-pixyd#8](https://github.com/NNTin/emeet-pixyd/issues/8)). Frigate
-  reads presets at startup: restart it after enabling them.
+  status) and faults when the camera did not take it. pixyd builds before
+  9cec943 sent a wrong gesture command that the camera ignored
+  ([NNTin/emeet-pixyd#8](https://github.com/NNTin/emeet-pixyd/issues/8),
+  fixed by [NNTin/emeet-pixyd#9](https://github.com/NNTin/emeet-pixyd/pull/9));
+  keep the fault, fake-pixyd's ignore-gesture-writes mode and its tests for
+  that path. Frigate reads presets at startup: restart it after enabling
+  them.
 - **Authentication**: WS-Security PasswordDigest only; PasswordText is
   refused (`wsse.ErrPasswordText`). Frigate 0.18.4 sends Digest unless a
   camera sets `onvif.tls_insecure`.

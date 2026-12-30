@@ -23,7 +23,7 @@ type Daemon struct {
 	gesture bool // hand-gesture control on, as the daemon believes
 	// camGesture is the camera's own gesture setting; sync adopts it.
 	// ignoreGestureWrites makes the camera ignore gesture writes, as the
-	// real firmware was seen to ignore gesture-off.
+	// real camera did with pixyd before 9cec943 (NNTin/emeet-pixyd#8).
 	camGesture          bool
 	ignoreGestureWrites bool
 	syncs               int
@@ -35,10 +35,8 @@ type Daemon struct {
 	gestures            []string // gesture commands received: "gesture-on", "gesture-off"
 	onMove              func()
 
-	streaming   bool // one stream client at a time
-	otherReader bool // the slot is held by a client outside the fake (provider state)
-	streams     int
-	frameLimit  int // frames per stream, 0 for no limit
+	streams    int
+	frameLimit int // frames per stream, 0 for no limit
 }
 
 type position struct {
@@ -67,7 +65,6 @@ func (d *Daemon) Reset() {
 func (d *Daemon) reset() {
 	d.mode, d.online, d.gesture = "idle", true, false
 	d.camGesture, d.ignoreGestureWrites, d.syncs = false, false, 0
-	d.otherReader = false
 	d.pos = position{Zoom: 100}
 	d.presets = map[string]position{}
 	d.moves, d.modes, d.gestures, d.onMove = nil, nil, nil, nil
@@ -82,9 +79,8 @@ var providerStates = map[string]func(*Daemon){
 	"the camera is online and a preset named door exists": func(d *Daemon) {
 		d.presets["door"] = position{Pan: -40, Tilt: 5, Zoom: 120}
 	},
-	"the camera is online and no preset named xyz exists":  func(*Daemon) {},
-	"the camera is online and in privacy mode":             func(d *Daemon) { d.mode = "privacy" },
-	"the camera is online and another client is streaming": func(d *Daemon) { d.otherReader = true },
+	"the camera is online and no preset named xyz exists": func(*Daemon) {},
+	"the camera is online and in privacy mode":            func(d *Daemon) { d.mode = "privacy" },
 }
 
 // ProviderStates returns the names of the pact provider states the fake can
